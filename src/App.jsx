@@ -483,25 +483,51 @@ function generateSecret() {
   // Last-resort fallback; only reached on ancient browsers with no crypto.
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`.slice(0, 40);
 }
-const lsGetResult = (d) => {
-  try { const v = localStorage.getItem(LS_MINE_PREFIX + d); return v ? JSON.parse(v) : null; }
+// This device's own results, cached per player name. Classroom computers are
+// shared: if the cache weren't keyed by name, the next student to type their
+// name would see (and syncLocalToCloud would upload) the previous student's
+// whole history — which is how ~1,400 duplicate rows got into results before
+// Nov 2026. Legacy un-namespaced entries ('daily-set:mine:<date>') are adopted
+// by whoever the stored player is the first time this build loads.
+const LS_MINE2_PREFIX = 'daily-set:mine2:';
+const mineKey = (name, d) => `${LS_MINE2_PREFIX}${encodeURIComponent(String(name || '').toLowerCase())}:${d}`;
+const lsGetResult = (name, d) => {
+  try { const v = localStorage.getItem(mineKey(name, d)); return v ? JSON.parse(v) : null; }
   catch { return null; }
 };
-const lsSetResult = (d, r) => {
-  try { localStorage.setItem(LS_MINE_PREFIX + d, JSON.stringify(r)); } catch {}
+const lsSetResult = (name, d, r) => {
+  try { localStorage.setItem(mineKey(name, d), JSON.stringify(r)); } catch {}
 };
-const lsListResults = () => {
+const lsListResults = (name) => {
   const out = {};
+  const prefix = mineKey(name, '');
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(LS_MINE_PREFIX)) {
-        try { out[k.substring(LS_MINE_PREFIX.length)] = JSON.parse(localStorage.getItem(k)); }
+      if (k && k.startsWith(prefix)) {
+        try { out[k.substring(prefix.length)] = JSON.parse(localStorage.getItem(k)); }
         catch {}
       }
     }
   } catch {}
   return out;
+};
+// Move legacy entries into `name`'s namespace (once; they're deleted after).
+const lsAdoptLegacyResults = (name) => {
+  if (!name) return;
+  try {
+    const legacy = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(LS_MINE_PREFIX)) legacy.push(k);
+    }
+    for (const k of legacy) {
+      const d = k.substring(LS_MINE_PREFIX.length);
+      const v = localStorage.getItem(k);
+      if (v && !localStorage.getItem(mineKey(name, d))) localStorage.setItem(mineKey(name, d), v);
+      localStorage.removeItem(k);
+    }
+  } catch {}
 };
 
 async function sbFetch(path, opts = {}) {
@@ -659,20 +685,20 @@ const Storage = {
         );
         if (rows && rows.length) {
           const r = { time: rows[0].time_seconds, completedAt: rows[0].completed_at };
-          lsSetResult(dateKey, r);  // cache locally
+          lsSetResult(playerName, dateKey, r);  // cache locally
           return r;
         }
-        return lsGetResult(dateKey);  // nothing in supabase; fall back to local cache
-      } catch { return lsGetResult(dateKey); }
+        return lsGetResult(playerName, dateKey);  // nothing in supabase; fall back to local cache
+      } catch { return lsGetResult(playerName, dateKey); }
     }
-    if (USE_SUPABASE) return lsGetResult(dateKey);
+    if (USE_SUPABASE) return lsGetResult(playerName, dateKey);
     if (hasStorage()) {
       try {
         const r = await window.storage.get(`mine:${dateKey}`, false);
         return r ? JSON.parse(r.value) : null;
       } catch { return null; }
     }
-    return lsGetResult(dateKey);
+    return lsGetResult(playerName, dateKey);
   },
   async loadMyResults(playerName) {
     if (USE_SUPABASE && playerName) {
@@ -683,17 +709,18 @@ const Storage = {
         const out = {};
         for (const row of rows || []) {
           out[row.date] = { time: row.time_seconds, completedAt: row.completed_at };
-          lsSetResult(row.date, out[row.date]);  // cache locally
+          lsSetResult(playerName, row.date, out[row.date]);  // cache locally
         }
-        // Merge in any local-only entries (e.g. saved before name was set)
-        const local = lsListResults();
+        // Merge in this player's local-only entries (saves that never reached
+        // the server).
+        const local = lsListResults(playerName);
         for (const [d, r] of Object.entries(local)) {
           if (!out[d]) out[d] = r;
         }
         return out;
-      } catch { return lsListResults(); }
+      } catch { return lsListResults(playerName); }
     }
-    if (USE_SUPABASE) return lsListResults();
+    if (USE_SUPABASE) return lsListResults(playerName);
     if (hasStorage()) {
       try {
         const list = await window.storage.list('mine:', false);
@@ -708,7 +735,7 @@ const Storage = {
         return results;
       } catch { return {}; }
     }
-    return lsListResults();
+    return lsListResults(playerName);
   },
   // Practice replays go to their own table, never to results/. Deliberately
   // fire-and-forget and failure-tolerant: this is analytics, and nothing about
@@ -748,7 +775,7 @@ const Storage = {
     // client predates miss tracking" if we drop empties.
     if (Array.isArray(misses)) payload.misses = misses;
     if (USE_SUPABASE) {
-      lsSetResult(dateKey, payload);
+      lsSetResult(name, dateKey, payload);
       try {
         // Verified write: the server checks name+secret before inserting.
         // The result is always kept locally first (above), so even if this
@@ -775,7 +802,7 @@ const Storage = {
       } catch (e) { console.error(e); }
       return;
     }
-    lsSetResult(dateKey, payload);
+    lsSetResult(name, dateKey, payload);
   },
   // Save the puzzle cards for a given date. Idempotent — same date always
   // generates the same cards, so we silently skip duplicates. Called once
@@ -816,7 +843,7 @@ const Storage = {
         `/results?name=eq.${encodeURIComponent(playerName)}&select=date`
       );
       const cloudDates = new Set((rows || []).map((r) => r.date));
-      const local = lsListResults();
+      const local = lsListResults(playerName);
       const missing = Object.entries(local).filter(([d]) => !cloudDates.has(d));
       if (missing.length === 0) return { pushed: 0 };
       let pushed = 0;
@@ -3245,18 +3272,21 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
       </div>
 
       {group ? (
-        <button onClick={() => onOpenGroup(group.id)}
-          className="mt-2.5 w-full flex items-center justify-between gap-2 px-3 py-2.5 bg-white
-                     border border-stone-200 rounded-lg text-left text-xs text-stone-600 hover:bg-stone-50">
-          <span className="min-w-0 truncate">
-            <span className="font-semibold text-stone-800">{group.name}</span>
-            {' · '}{group.members.length} member{group.members.length === 1 ? '' : 's'}
-            {' · '}code <span className="font-bold tracking-wider" style={{ fontFamily: '"Menlo", monospace' }}>
-              {prettyGroupCode(group.code)}
+        <div className="mt-2.5 w-full flex items-center gap-2 pl-3 pr-1.5 py-1.5 bg-white
+                        border border-stone-200 rounded-lg text-xs text-stone-600">
+          <button onClick={() => onOpenGroup(group.id)} className="flex-1 min-w-0 text-left py-1 hover:underline underline-offset-2">
+            <span className="block truncate">
+              <span className="font-semibold text-stone-800">{group.name}</span>
+              {' · '}{group.members.length} member{group.members.length === 1 ? '' : 's'}
+              {' · '}code <span className="font-bold tracking-wider" style={{ fontFamily: '"Menlo", monospace' }}>
+                {prettyGroupCode(group.code)}
+              </span>
             </span>
-          </span>
-          <span className="text-red-700 font-semibold flex-shrink-0">Group page ›</span>
-        </button>
+            <span className="text-red-700 font-semibold">Group page ›</span>
+          </button>
+          <InviteButton group={group}
+            className="h-9 px-3 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-xs font-semibold flex-shrink-0" />
+        </div>
       ) : null}
 
       {/* ---------- Earlier days: the day-by-day list, only under Today ---------- */}
@@ -4710,6 +4740,35 @@ function CopyButton({ text, label = 'Copy', copiedLabel = 'Copied ✓', classNam
   return <button onClick={copy} className={className}>{copied ? copiedLabel : label}</button>;
 }
 
+// "Invite": the phone's share sheet when there is one (Messages, WhatsApp,
+// email...), otherwise copy the join link. The link works for people who have
+// never played: they land on the name screen with "You're joining <group>".
+function InviteButton({ group, className = '', label = 'Invite' }) {
+  const [copied, setCopied] = useState(false);
+  const url = groupLink(group.code);
+  const invite = async () => {
+    const text = `Join "${group.name}" on The Daily SET Puzzle`;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try { await navigator.share({ title: 'The Daily SET Puzzle', text, url }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { /* clipboard blocked; the link is shown on the group page */ }
+  };
+  return (
+    <button onClick={invite} className={`inline-flex items-center justify-center gap-1.5 ${className}`}>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+      </svg>
+      {copied ? 'Link copied ✓' : label}
+    </button>
+  );
+}
+
 function GroupPage({ group, name, todayKey, justCreated, onDismissCreated, onBack,
                      onGroupUpdated, onGroupGone, onPlayerClick }) {
   const [today, setToday] = useState(null);       // name(lower) -> time
@@ -4779,8 +4838,10 @@ function GroupPage({ group, name, todayKey, justCreated, onDismissCreated, onBac
                  style={{ fontFamily: '"Menlo", monospace' }}>{prettyGroupCode(group.code)}</div>
             <div className="text-xs text-stone-500 mt-2">Put it on the board. It never expires.</div>
           </div>
+          <InviteButton group={group} label="Send invite link"
+            className="h-12 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-[15px] font-semibold" />
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="group-link" className="text-xs font-semibold text-stone-700">Or share the link</label>
+            <label htmlFor="group-link" className="text-xs font-semibold text-stone-700">Or copy the link</label>
             <div className="flex gap-2">
               <input id="group-link" readOnly value={link.replace('https://', '')} onFocus={(e) => e.target.select()}
                 className="flex-1 min-w-0 h-11 px-3 rounded-lg border border-stone-300 bg-stone-50 text-sm text-stone-700"
@@ -4791,7 +4852,7 @@ function GroupPage({ group, name, todayKey, justCreated, onDismissCreated, onBac
           </div>
           <div className="text-[12.5px] text-stone-700 leading-normal flex flex-col gap-1.5">
             <div className="font-semibold">How people join</div>
-            <div>New players: open the link, pick a first name or nickname, and they're in.</div>
+            <div>New players: open the link, pick a first name or nickname, and they're in. They don't need to have played before.</div>
             <div>Already playing: Leaderboard › Join or create › type the code.</div>
           </div>
           <button onClick={onDismissCreated}
@@ -4851,7 +4912,7 @@ function GroupPage({ group, name, todayKey, justCreated, onDismissCreated, onBac
               {prettyGroupCode(group.code)}
             </div>
           </div>
-          <CopyButton text={link} label="Copy link" copiedLabel="Copied ✓"
+          <InviteButton group={group}
             className="h-9 px-3 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-xs font-semibold flex-shrink-0" />
           {owner && (
             <button onClick={() => setConfirm('code')} className={`${btn2} flex-shrink-0 flex items-center gap-1`}>
@@ -5083,6 +5144,9 @@ export default function App() {
         setView('firstname');
         return;
       }
+      // One-time: older builds kept this device's results un-namespaced.
+      // They belong to whoever is signed in on this device right now.
+      lsAdoptLegacyResults(n);
       if (!Storage.getSecret()) {
         const secret = Storage.ensureSecret();
         const res = await Storage.claimName(n, secret);
@@ -5117,8 +5181,11 @@ export default function App() {
   // === Load active puzzle state when activeDate changes ===
   useEffect(() => {
     if (loadingName || !name) return;
-    if (lastActiveDateRef.current === activeDate) return;
-    lastActiveDateRef.current = activeDate;
+    // Reload when the date OR the player changes: on a shared computer the
+    // next student must not inherit the previous one's solved puzzle.
+    const stateKey = `${name}|${activeDate}`;
+    if (lastActiveDateRef.current === stateKey) return;
+    lastActiveDateRef.current = stateKey;
 
     let cancelled = false;
 
