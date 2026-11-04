@@ -677,6 +677,22 @@ const Storage = {
       return 'unavailable';
     }
   },
+  // Password sign-in (pilot, Nov 2026): a name may have a password. A correct
+  // one registers this device's own secret for the name server-side, so the
+  // device then passes every normal ownership check.
+  async nameHasPassword(name) {
+    if (!USE_SUPABASE) return false;
+    try { return (await sbRpc('name_has_password', { p_name: name })) === true; }
+    catch { return false; }
+  },
+  // -> 'ok' | 'wrong' | 'locked' | 'no_password' | 'invalid' | 'unavailable'
+  async signInPassword(name, password) {
+    if (!USE_SUPABASE) return 'unavailable';
+    try {
+      const r = await sbRpc('sign_in_password', { p_name: name, p_password: password, p_secret: Storage.ensureSecret() });
+      return typeof r === 'string' ? r : 'unavailable';
+    } catch { return 'unavailable'; }
+  },
   async getMyResult(dateKey, playerName) {
     if (USE_SUPABASE && playerName) {
       try {
@@ -1312,6 +1328,8 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [password, setPassword] = useState('');
+  const needPw = status === 'password' || status === 'wrong_password' || status === 'locked';
 
   const trimmed = input.trim();
   const blocked = nameIsBlocked(trimmed);
@@ -1321,9 +1339,13 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
     if (!valid || busy) return;
     setBusy(true);
     setStatus(null);
-    const res = await onSubmit(trimmed, showSync ? syncCode.trim() : '');
+    const res = await onSubmit(trimmed, showSync ? syncCode.trim() : '', needPw ? password : '');
     setBusy(false);
     if (res === 'taken') { setStatus('taken'); setShowSync(true); }
+    else if (res === 'password' || res === 'wrong_password' || res === 'locked') {
+      setStatus(res); setShowSync(false);
+      if (res !== 'password') setPassword('');
+    }
     else if (res === 'invalid') setStatus('invalid');
     else if (res === 'unavailable') setStatus('unavailable');
   };
@@ -1366,7 +1388,7 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
         <label className="block text-sm font-medium text-stone-700 mb-1">Your name</label>
         <input
           type="text" value={input}
-          onChange={(e) => { setInput(e.target.value); setStatus(null); }}
+          onChange={(e) => { setInput(e.target.value); setStatus(null); setPassword(''); }}
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
           maxLength={20}
           placeholder="e.g. Aaron"
@@ -1382,6 +1404,21 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
           </p>
         )}
 
+        {needPw && (
+          <div className="mt-3">
+            <label htmlFor="pw" className="block text-sm font-medium text-stone-700 mb-1">Password</label>
+            <input id="pw" type="password" value={password} autoFocus autoComplete="current-password"
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+              className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-red-500
+                         ${status === 'password' ? 'border-stone-300' : 'border-red-400'}`} />
+            <p className={`mt-1.5 text-sm ${status === 'password' ? 'text-stone-500' : 'text-red-700'}`}>
+              {status === 'password' ? <><strong>{trimmed}</strong> has a password. Enter it to play as {trimmed} on this device.</>
+                : status === 'locked' ? 'Too many tries. Wait 15 minutes and try again.'
+                : "That's not the password. Try again."}
+            </p>
+          </div>
+        )}
         {status === 'taken' && (
           <div className="mt-2 text-sm text-red-700 bg-red-50 border border-red-200
                           rounded-md px-3 py-2">
@@ -1431,7 +1468,7 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
           )}
           <button
             onClick={submit}
-            disabled={!valid || busy}
+            disabled={!valid || busy || (needPw && !password)}
             className="flex-1 px-4 py-2 bg-red-700 hover:bg-red-800 text-white
                        rounded-md font-medium
                        disabled:opacity-50 disabled:cursor-not-allowed
@@ -5373,12 +5410,22 @@ export default function App() {
   // Claim `n` before accepting it. If the player supplied a sync code, we try
   // that secret instead of this device's — that's how you reclaim your own
   // name on a new phone. Returns a status the NameEntry screen renders.
-  const handleNameSubmit = async (n, syncCode) => {
-    const secret = (syncCode && syncCode.length >= 16)
-      ? syncCode
-      : Storage.ensureSecret();
-
-    const res = await Storage.claimName(n, secret);
+  const handleNameSubmit = async (n, syncCode, password) => {
+    let res;
+    let secret;
+    if (password) {
+      // Password sign-in registers this device's own secret for the name.
+      const r = await Storage.signInPassword(n, password);
+      if (r === 'wrong') return 'wrong_password';
+      if (r === 'locked') return 'locked';
+      if (r !== 'ok') return 'unavailable';
+      secret = Storage.ensureSecret();
+      res = 'ok';
+    } else {
+      secret = (syncCode && syncCode.length >= 16) ? syncCode : Storage.ensureSecret();
+      res = await Storage.claimName(n, secret);
+      if (res === 'taken' && !syncCode && await Storage.nameHasPassword(n)) return 'password';
+    }
 
     if (res === 'taken' || res === 'invalid') return res;
 
