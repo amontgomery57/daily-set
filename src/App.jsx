@@ -454,7 +454,6 @@ const hasStorage = () =>
 
 const LS_NAME = 'daily-set:player-name';
 const LS_SECRET = 'daily-set:player-secret';
-const LS_MINE_PREFIX = 'daily-set:mine:';
 
 const lsGetName = () => { try { return localStorage.getItem(LS_NAME); } catch { return null; } };
 const lsSetName = (n) => { try { localStorage.setItem(LS_NAME, n); } catch {} };
@@ -487,8 +486,11 @@ function generateSecret() {
 // shared: if the cache weren't keyed by name, the next student to type their
 // name would see (and syncLocalToCloud would upload) the previous student's
 // whole history — which is how ~1,400 duplicate rows got into results before
-// Nov 2026. Legacy un-namespaced entries ('daily-set:mine:<date>') are adopted
-// by whoever the stored player is the first time this build loads.
+// Nov 2026. Legacy un-namespaced entries ('daily-set:mine:<date>') are left
+// alone and never read: on a shared computer they hold several students'
+// results mixed together, so there's no telling whose they are (adopting them
+// into the current player's namespace re-created ~380 duplicates in Nov 2026).
+// Their real owners' results are already on the server.
 const LS_MINE2_PREFIX = 'daily-set:mine2:';
 const mineKey = (name, d) => `${LS_MINE2_PREFIX}${encodeURIComponent(String(name || '').toLowerCase())}:${d}`;
 const lsGetResult = (name, d) => {
@@ -511,23 +513,6 @@ const lsListResults = (name) => {
     }
   } catch {}
   return out;
-};
-// Move legacy entries into `name`'s namespace (once; they're deleted after).
-const lsAdoptLegacyResults = (name) => {
-  if (!name) return;
-  try {
-    const legacy = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(LS_MINE_PREFIX)) legacy.push(k);
-    }
-    for (const k of legacy) {
-      const d = k.substring(LS_MINE_PREFIX.length);
-      const v = localStorage.getItem(k);
-      if (v && !localStorage.getItem(mineKey(name, d))) localStorage.setItem(mineKey(name, d), v);
-      localStorage.removeItem(k);
-    }
-  } catch {}
 };
 
 async function sbFetch(path, opts = {}) {
@@ -5181,9 +5166,6 @@ export default function App() {
         setView('firstname');
         return;
       }
-      // One-time: older builds kept this device's results un-namespaced.
-      // They belong to whoever is signed in on this device right now.
-      lsAdoptLegacyResults(n);
       if (!Storage.getSecret()) {
         const secret = Storage.ensureSecret();
         const res = await Storage.claimName(n, secret);
