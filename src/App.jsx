@@ -1026,6 +1026,17 @@ const Storage = {
     return cachedFetch(`groups:${name}`, HISTORY_CACHE_TTL_MS,
       () => sbRpc('my_groups', { p_name: name, p_secret: Storage.ensureSecret() }));
   },
+  // Feedback box. Name is attached only if this device owns it (server
+  // verifies the secret); otherwise it's stored without a name.
+  // -> 'ok' | 'invalid' | 'limited'
+  async submitFeedback(name, role, message, view) {
+    if (!USE_SUPABASE) return 'ok';
+    return sbRpc('submit_feedback', {
+      p_name: name || null,
+      p_secret: name ? Storage.ensureSecret() : null,
+      p_role: role, p_message: message, p_view: view || null,
+    });
+  },
   // -> {name, owner, size} or null
   async lookupGroup(code) {
     if (!USE_SUPABASE) return null;
@@ -4587,6 +4598,104 @@ function ScoringContent({ onBack }) {
 // Bottom sheet opened from the Leaderboard ("+ Join or create", or the
 // discreet link for players in no group) and from a /j/CODE link when the
 // player already has a name.
+// ===== Feedback box =====
+// A small sheet for teachers and students to suggest changes. Messages go to
+// the feedback table (submit_feedback); nobody else can read them.
+const FEEDBACK_ROLES = [['student', 'Student'], ['teacher', 'Teacher'], ['other', 'Other']];
+function FeedbackSheet({ name, view, onClose }) {
+  const [role, setRole] = useState(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const trimmed = message.trim();
+  const valid = role && trimmed.length >= 3 && trimmed.length <= 1000;
+  const send = async () => {
+    if (busy || !valid) return;
+    setBusy(true); setError(null);
+    try {
+      const r = await Storage.submitFeedback(name, role, trimmed, view);
+      if (r === 'ok') { setSent(true); setBusy(false); return; }
+      setError(r === 'limited' ? "Thanks! We've had a lot of feedback today. Please try again tomorrow."
+             : 'Please write a little more (3 to 1000 characters).');
+    } catch { setError("Couldn't reach the server. Check your connection and try again."); }
+    setBusy(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center">
+      <div className="absolute inset-0 bg-stone-900/45" onClick={onClose} />
+      <div role="dialog" aria-modal="true" aria-labelledby="feedback-title"
+           className="relative w-full max-w-md bg-white rounded-t-2xl px-4 pt-2.5 pb-7 flex flex-col gap-3.5
+                      max-h-[92vh] overflow-y-auto">
+        <div className="self-center w-10 h-1 rounded bg-stone-300" />
+        <div className="flex justify-between items-center">
+          <h2 id="feedback-title" className="text-xl font-bold" style={{ fontFamily: '"Georgia", serif' }}>
+            {sent ? 'Thank you!' : 'Send feedback'}
+          </h2>
+          <button onClick={onClose} aria-label="Close"
+            className="w-9 h-9 rounded-full bg-stone-100 text-stone-600 flex items-center justify-center hover:bg-stone-200">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                 strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6L6 18" /></svg>
+          </button>
+        </div>
+
+        {sent ? (
+          <>
+            <p className="text-sm text-stone-700 leading-snug">
+              Your feedback was sent. We read every message and use it to improve the Daily SET.
+            </p>
+            <button onClick={onClose}
+              className="h-12 rounded-[10px] bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold transition-colors">
+              Done
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1.5">
+              <div className="text-[13px] font-semibold text-stone-700">I'm a…</div>
+              <div className="flex gap-2" role="radiogroup" aria-label="I'm a">
+                {FEEDBACK_ROLES.map(([k, label]) => (
+                  <ScopeChip key={k} active={role === k} onClick={() => { setRole(k); setError(null); }}>
+                    {label}
+                  </ScopeChip>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="feedback-msg" className="text-[13px] font-semibold text-stone-700">
+                What should we change or fix?
+              </label>
+              <textarea id="feedback-msg" value={message} maxLength={1000} rows={5}
+                onChange={(e) => { setMessage(e.target.value); setError(null); }}
+                placeholder="Ideas, problems, anything you'd like to be different."
+                className="px-3 py-2.5 rounded-lg border border-stone-300 text-[15px] leading-snug resize-none
+                           focus:outline-none focus:ring-2 focus:ring-red-500" />
+              <div className="text-[11.5px] text-stone-500 leading-snug">
+                {name ? <>Sent as <strong>{cleanName(name)}</strong>. </> : null}
+                Please don't include personal details like your full name, email or school.
+              </div>
+            </div>
+            {error && <p className="text-sm text-red-700">{error}</p>}
+            <button onClick={send} disabled={busy || !valid}
+              className="h-12 rounded-[10px] bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold
+                         disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+              {busy ? 'Sending…' : 'Send'}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function JoinSheet({ name, initialCode, initialMode = 'join', onClose, onJoined, onCreated }) {
   const [mode, setMode] = useState(initialMode);
   const [codeInput, setCodeInput] = useState(initialCode ? prettyGroupCode(initialCode) : '');
@@ -5105,6 +5214,7 @@ export default function App() {
     return v === null ? null : v === 'all' ? 'all' : Number(v);
   });
   const [sheet, setSheet] = useState(null);               // {mode, code}
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [groupView, setGroupView] = useState(null);       // {id, justCreated}
 
   useEffect(() => {
@@ -5700,6 +5810,19 @@ export default function App() {
           onRename={() => setView('rename')}
           onOpenScoring={openScoring}
         />
+      )}
+
+      {/* Small feedback link at the foot of every page except mid-puzzle. */}
+      {USE_SUPABASE && !(view === 'game' && !currentResult) && (
+        <div className="mt-auto pt-6 pb-5 text-center">
+          <button onClick={() => setFeedbackOpen(true)}
+            className="text-xs text-stone-500 hover:text-stone-700 underline underline-offset-2">
+            Send feedback
+          </button>
+        </div>
+      )}
+      {feedbackOpen && (
+        <FeedbackSheet name={name} view={view} onClose={() => setFeedbackOpen(false)} />
       )}
     </div>
   );
