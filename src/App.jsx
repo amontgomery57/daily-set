@@ -678,6 +678,23 @@ const Storage = {
       return typeof r === 'string' ? r : 'unavailable';
     } catch { return 'unavailable'; }
   },
+  // Accounts (username = player name, plus a password). current: this
+  // device's existing name, to rename it (everything moves) while creating.
+  // -> 'created' | 'upgraded' | 'renamed' | 'taken' | 'exists' | 'weak' |
+  //    'invalid' | 'unauthorized' | 'unavailable'
+  async createAccount(name, password, current = null) {
+    if (!USE_SUPABASE) return 'unavailable';
+    try {
+      const r = await sbRpc('create_account', { p_name: name, p_secret: Storage.ensureSecret(), p_password: password, p_current: current });
+      invalidateCachePrefix('');
+      return typeof r === 'string' ? r : 'unavailable';
+    } catch { return 'unavailable'; }
+  },
+  // Anonymous tally of sign-in paths (no names), e.g. 'sync_code_used'.
+  noteEvent(event) {
+    if (!USE_SUPABASE) return;
+    sbRpc('note_event', { p_event: event }).catch(() => {});
+  },
   async getMyResult(dateKey, playerName) {
     if (USE_SUPABASE && playerName) {
       try {
@@ -1223,7 +1240,7 @@ function PreviewModeBanner() {
 }
 
 // ===== Header (brand bar) =====
-function Header({ dateKey, name, onRename, onGroups }) {
+function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
   return (
     <header className="bg-red-700 text-white shadow-md">
       <div className="max-w-6xl mx-auto relative px-4 py-2.5" style={{ minHeight: 58 }}>
@@ -1247,19 +1264,27 @@ function Header({ dateKey, name, onRename, onGroups }) {
           </button>
         )}
         {name && onRename && (
-          <button onClick={onRename}
-            className="absolute top-1.5 right-3 flex flex-col items-end leading-tight
-                       text-right group"
-            title="Change your name">
-            <span className="text-[9px] uppercase tracking-wider text-red-200 font-semibold">
-              playing as
-            </span>
-            <span className="text-[12px] font-semibold text-white max-w-[110px] truncate
-                             group-hover:underline underline-offset-2">
-              {cleanName(name)}
-            </span>
-            <span className="text-[9px] text-red-200 group-hover:text-white">Change ›</span>
-          </button>
+          <div className="absolute top-1.5 right-3 flex flex-col items-end leading-tight text-right">
+            <button onClick={onRename} className="flex flex-col items-end group" title="Change your name">
+              <span className="text-[9px] uppercase tracking-wider text-red-200 font-semibold">
+                playing as
+              </span>
+              <span className="text-[12px] font-semibold text-white max-w-[110px] truncate
+                               group-hover:underline underline-offset-2">
+                {cleanName(name)}{onCreateAccount ? ' ›' : ''}
+              </span>
+              {!onCreateAccount && (
+                <span className="text-[9px] text-red-200 group-hover:text-white">Change ›</span>
+              )}
+            </button>
+            {onCreateAccount && (
+              <button onClick={onCreateAccount}
+                className="mt-0.5 h-[18px] px-2 rounded-full bg-white text-red-800 text-[10px] font-semibold
+                           leading-none hover:bg-red-50 whitespace-nowrap">
+                Create account
+              </button>
+            )}
+          </div>
         )}
       </div>
     </header>
@@ -1317,7 +1342,13 @@ function GroupIcon({ size = 14 }) {
 // code so it can be copied to another phone.
 // joining: preview of a group the player arrived to join via /j/CODE
 // ({name, owner, size}), or null.
-function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
+// mode: 'create' (new player: username + password — the default),
+//       'signin' (returning player on a new device: username + password, or
+//                 a sync code for names made before accounts existed),
+//       'device' (no account: name only, remembered by this device),
+//       'rename' (existing player changing name; shows their sync code).
+function NameEntry({ initial, onSubmit, onCreate, onCancel, mySecret, joining }) {
+  const [mode, setMode] = useState(initial ? 'rename' : (onCreate ? 'create' : 'device'));
   const [input, setInput] = useState(initial || '');
   const [syncCode, setSyncCode] = useState('');
   const [showSync, setShowSync] = useState(false);
@@ -1325,25 +1356,39 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [password, setPassword] = useState('');
-  const needPw = status === 'password' || status === 'wrong_password' || status === 'locked';
+  const [showPw, setShowPw] = useState(false);
+  const pwPrompt = status === 'password' || status === 'wrong_password' || status === 'locked';
+  const wantsPw = mode === 'create' || (mode === 'signin' && !showSync) || pwPrompt;
 
   const trimmed = input.trim();
   const blocked = nameIsBlocked(trimmed);
   const valid = trimmed.length > 0 && trimmed.length <= 20 && !blocked;
+  const pwOk = mode === 'create' ? password.length >= 4 : password.length > 0;
+  const canSubmit = valid && !busy && (!wantsPw || pwOk) && (!(mode === 'signin' && showSync) || syncCode.trim().length >= 16);
+
+  const switchMode = (m) => { setMode(m); setStatus(null); setPassword(''); setShowSync(false); setSyncCode(''); };
 
   const submit = async () => {
-    if (!valid || busy) return;
+    if (!canSubmit) return;
     setBusy(true);
     setStatus(null);
-    const res = await onSubmit(trimmed, showSync ? syncCode.trim() : '', needPw ? password : '');
+    let res;
+    if (mode === 'create') res = await onCreate(trimmed, password);
+    else if (mode === 'signin') res = showSync ? await onSubmit(trimmed, syncCode.trim(), '') : await onSubmit(trimmed, '', password);
+    else res = await onSubmit(trimmed, showSync ? syncCode.trim() : '', pwPrompt ? password : '');
     setBusy(false);
-    if (res === 'taken') { setStatus('taken'); setShowSync(true); }
-    else if (res === 'password' || res === 'wrong_password' || res === 'locked') {
+    if (res === 'ok') return;
+    if (res === 'taken') {
+      if (mode === 'create') setStatus('taken_account');
+      else if (mode === 'signin') setStatus('bad_code');
+      else { setStatus('taken'); setShowSync(true); }
+    } else if (res === 'password' || res === 'wrong_password' || res === 'locked') {
       setStatus(res); setShowSync(false);
       if (res !== 'password') setPassword('');
-    }
+    } else if (res === 'no_account') { setStatus('no_account'); setPassword(''); }
+    else if (res === 'weak') setStatus('weak');
     else if (res === 'invalid') setStatus('invalid');
-    else if (res === 'unavailable') setStatus('unavailable');
+    else setStatus('unavailable');
   };
 
   const copySecret = async () => {
@@ -1353,6 +1398,16 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
       setTimeout(() => setCopied(false), 1800);
     } catch {}
   };
+
+  const heading = mode === 'create' ? 'Create your account'
+    : mode === 'signin' ? 'Sign in'
+    : mode === 'device' ? 'Just play on this device'
+    : 'Change your name';
+  const buttonLabel = busy ? 'Checking…'
+    : mode === 'create' ? (joining ? 'Create account and join' : 'Create account and play')
+    : mode === 'signin' ? 'Sign in'
+    : initial ? 'Save' : joining ? 'Join and start playing' : 'Start playing';
+  const linkBtn = 'text-red-700 font-medium underline underline-offset-2 hover:text-red-900';
 
   return (
     <div className="min-h-screen bg-stone-50 flex items-center justify-center p-4"
@@ -1381,39 +1436,78 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
           </div>
         )}
 
-        <label className="block text-sm font-medium text-stone-700 mb-1">Your name</label>
+        {mode !== 'rename' && (
+          <h2 className="text-lg font-bold mb-3" style={{ fontFamily: '"Georgia", serif' }}>{heading}</h2>
+        )}
+
+        <label htmlFor="ne-name" className="block text-sm font-medium text-stone-700 mb-1">
+          {mode === 'create' || mode === 'signin' ? 'Username' : 'Your name'}
+        </label>
         <input
-          type="text" value={input}
-          onChange={(e) => { setInput(e.target.value); setStatus(null); setPassword(''); }}
+          id="ne-name" type="text" value={input}
+          onChange={(e) => { setInput(e.target.value); setStatus(null); if (pwPrompt) setPassword(''); }}
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
           maxLength={20}
           placeholder="e.g. Aaron"
           autoFocus
+          autoComplete={mode === 'signin' ? 'username' : 'off'}
+          autoCapitalize="off" spellCheck={false}
           className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2
-                     ${status === 'taken'
+                     ${status === 'taken' || status === 'taken_account'
                        ? 'border-red-400 focus:ring-red-500'
                        : 'border-stone-300 focus:ring-red-500'}`}
         />
-        {joining && (
+        {(mode === 'create' || joining) && mode !== 'signin' && (
           <p className="mt-1.5 text-[11.5px] text-stone-500 leading-snug">
-            First name or a nickname. No last names: this shows on your group's board.
+            It shows on the leaderboard. Use a first name or nickname, not your full name.
           </p>
         )}
 
-        {needPw && (
+        {wantsPw && (
           <div className="mt-3">
             <label htmlFor="pw" className="block text-sm font-medium text-stone-700 mb-1">Password</label>
-            <input id="pw" type="password" value={password} autoFocus autoComplete="current-password"
-              onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-              className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-red-500
-                         ${status === 'password' ? 'border-stone-300' : 'border-red-400'}`} />
-            <p className={`mt-1.5 text-sm ${status === 'password' ? 'text-stone-500' : 'text-red-700'}`}>
-              {status === 'password' ? <><strong>{trimmed}</strong> has a password. Enter it to play as {trimmed} on this device.</>
-                : status === 'locked' ? 'Too many tries. Wait 15 minutes and try again.'
-                : "That's not the password. Try again."}
-            </p>
+            <div className="relative">
+              <input id="pw" type={showPw ? 'text' : 'password'} value={password}
+                autoFocus={pwPrompt}
+                autoComplete={mode === 'create' ? 'new-password' : 'current-password'}
+                onChange={(e) => { setPassword(e.target.value); if (status === 'weak' || status === 'no_account') setStatus(null); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+                maxLength={64}
+                className={`w-full pl-3 pr-16 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-red-500
+                           ${status === 'wrong_password' || status === 'locked' || status === 'weak' ? 'border-red-400' : 'border-stone-300'}`} />
+              <button type="button" onClick={() => setShowPw((v) => !v)}
+                className="absolute right-1 top-1/2 -translate-y-1/2 h-8 px-2 text-xs font-medium text-stone-600 hover:text-stone-900">
+                {showPw ? 'Hide' : 'Show'}
+              </button>
+            </div>
+            {mode === 'create' && status !== 'weak' && (
+              <p className="mt-1.5 text-[11.5px] text-stone-500">At least 4 characters. You'll use it to sign in on other devices.</p>
+            )}
+            {status === 'weak' && <p className="mt-1.5 text-sm text-red-700">Passwords need 4 to 64 characters.</p>}
+            {pwPrompt && (
+              <p className={`mt-1.5 text-sm ${status === 'password' ? 'text-stone-500' : 'text-red-700'}`}>
+                {status === 'password' ? <><strong>{trimmed}</strong> has an account. Enter its password to play as {trimmed} on this device.</>
+                  : status === 'locked' ? 'Too many tries. Wait 15 minutes and try again.'
+                  : "That's not the password. Try again."}
+              </p>
+            )}
           </div>
+        )}
+
+        {status === 'taken_account' && (
+          <div className="mt-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+            <strong>That username is taken.</strong> Pick a different one, or{' '}
+            <button type="button" onClick={() => switchMode('signin')} className={linkBtn}>sign in</button> if it's yours.
+          </div>
+        )}
+        {status === 'no_account' && (
+          <div className="mt-2 text-sm text-stone-700 bg-stone-50 border border-stone-200 rounded-md px-3 py-2">
+            <strong>{trimmed}</strong> doesn't have a password yet. If it's yours and you have its sync code,{' '}
+            <button type="button" onClick={() => { setShowSync(true); setStatus(null); }} className={linkBtn}>use the sync code</button>.
+          </div>
+        )}
+        {status === 'bad_code' && (
+          <p className="mt-2 text-sm text-red-700">That sync code doesn't match {trimmed}. Check it and try again.</p>
         )}
         {status === 'taken' && (
           <div className="mt-2 text-sm text-red-700 bg-red-50 border border-red-200
@@ -1436,12 +1530,12 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
 
         {showSync && (
           <div className="mt-3">
-            <label className="block text-sm font-medium text-stone-700 mb-1">
-              Sync code <span className="text-stone-400 font-normal">(optional)</span>
+            <label htmlFor="ne-sync" className="block text-sm font-medium text-stone-700 mb-1">
+              Sync code {mode !== 'signin' && <span className="text-stone-400 font-normal">(optional)</span>}
             </label>
             <input
-              type="text" value={syncCode}
-              onChange={(e) => setSyncCode(e.target.value)}
+              id="ne-sync" type="text" value={syncCode}
+              onChange={(e) => { setSyncCode(e.target.value); if (status === 'bad_code') setStatus(null); }}
               onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
               placeholder="Paste the code from your other device"
               className="w-full px-3 py-2 border border-stone-300 rounded-md text-sm
@@ -1454,7 +1548,7 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
           </div>
         )}
 
-        <div className="flex gap-2 mt-3">
+        <div className="flex gap-2 mt-4">
           {onCancel && (
             <button onClick={onCancel}
               className="flex-1 px-4 py-2 bg-stone-100 hover:bg-stone-200
@@ -1464,15 +1558,44 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
           )}
           <button
             onClick={submit}
-            disabled={!valid || busy || (needPw && !password)}
-            className="flex-1 px-4 py-2 bg-red-700 hover:bg-red-800 text-white
+            disabled={!canSubmit}
+            className="flex-1 px-4 py-2.5 bg-red-700 hover:bg-red-800 text-white
                        rounded-md font-medium
                        disabled:opacity-50 disabled:cursor-not-allowed
                        transition-colors"
           >
-            {busy ? 'Checking…' : initial ? 'Save' : joining ? 'Join and start playing' : 'Start playing'}
+            {buttonLabel}
           </button>
         </div>
+
+        {mode === 'create' && (
+          <div className="mt-4 flex flex-col items-center gap-2 text-sm text-stone-600">
+            <p>Already have an account?{' '}<button type="button" onClick={() => switchMode('signin')} className={linkBtn}>Sign in</button></p>
+            <button type="button" onClick={() => switchMode('device')} className="text-xs text-stone-500 hover:text-stone-800 underline underline-offset-2">
+              Skip for now: just play on this device
+            </button>
+          </div>
+        )}
+        {mode === 'signin' && (
+          <div className="mt-4 flex flex-col items-center gap-2 text-sm text-stone-600">
+            <p>New here?{' '}<button type="button" onClick={() => switchMode('create')} className={linkBtn}>Create an account</button></p>
+            {!showSync ? (
+              <button type="button" onClick={() => { setShowSync(true); setStatus(null); }} className="text-xs text-stone-500 hover:text-stone-800 underline underline-offset-2">
+                No password? Use a sync code instead
+              </button>
+            ) : (
+              <button type="button" onClick={() => { setShowSync(false); setSyncCode(''); setStatus(null); }} className="text-xs text-stone-500 hover:text-stone-800 underline underline-offset-2">
+                Use a password instead
+              </button>
+            )}
+          </div>
+        )}
+        {mode === 'device' && onCreate && (
+          <div className="mt-4 flex flex-col items-center gap-1 text-sm text-stone-600">
+            <p className="text-xs text-stone-500 text-center">Without an account, only this device remembers you.</p>
+            <button type="button" onClick={() => switchMode('create')} className={linkBtn}>Create an account instead</button>
+          </div>
+        )}
 
         {mySecret && (
           <div className="mt-5 pt-4 border-t border-stone-200">
@@ -1503,7 +1626,7 @@ function NameEntry({ initial, onSubmit, onCancel, mySecret, joining }) {
         <p className="text-xs text-stone-400 mt-3 text-center">
           Your name and times will be visible to others playing this puzzle.
         </p>
-        {joining && !showSync && (
+        {joining && mode === 'device' && !showSync && (
           <p className="text-xs text-stone-400 mt-1 text-center">
             Already play on another device?{' '}
             <button type="button" onClick={() => setShowSync(true)}
@@ -5154,6 +5277,140 @@ function GroupPage({ group, name, todayKey, justCreated, onDismissCreated, onBac
   );
 }
 
+// ===== Create account (existing player) =====
+// Adds a password to the current name, so every puzzle, stat and group stays
+// exactly where it is. Changing the username here renames the player and
+// moves all of it to the new name (server: create_account with p_current).
+function moveLocalResults(from, to) {
+  try {
+    const src = mineKey(from, ''), keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(src)) keys.push(k);
+    }
+    for (const k of keys) {
+      const d = k.substring(src.length);
+      if (!localStorage.getItem(mineKey(to, d))) localStorage.setItem(mineKey(to, d), localStorage.getItem(k));
+      localStorage.removeItem(k);
+    }
+  } catch { /* ignore */ }
+}
+
+function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
+  const [username, setUsername] = useState(name);
+  const [password, setPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null);   // final username once created
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const trimmed = username.trim();
+  const blocked = nameIsBlocked(trimmed);
+  const renaming = trimmed.toLowerCase() !== String(name).toLowerCase();
+  const can = !busy && trimmed.length > 0 && trimmed.length <= 20 && !blocked && password.length >= 4;
+
+  const submit = async () => {
+    if (!can) return;
+    setBusy(true); setStatus(null);
+    const r = await Storage.createAccount(trimmed, password, renaming ? name : null);
+    setBusy(false);
+    if (r === 'upgraded' || r === 'created') { setDone(name); onDone(name, false); }
+    else if (r === 'renamed') { moveLocalResults(name, trimmed); setDone(trimmed); onDone(trimmed, true); }
+    else setStatus(r);
+  };
+
+  const what = [
+    puzzles ? `${puzzles} puzzle${puzzles === 1 ? '' : 's'}` : null,
+    'your stats',
+    groupsCount ? `${groupsCount} group${groupsCount === 1 ? '' : 's'}` : null,
+  ].filter(Boolean).join(', ');
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+      <div className="absolute inset-0 bg-stone-900/45" onClick={onClose} />
+      <div role="dialog" aria-modal="true" aria-labelledby="acct-title"
+           className="relative w-full max-w-md bg-white rounded-t-2xl sm:rounded-2xl px-5 pt-3 pb-7 flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto">
+        <div className="self-center w-10 h-1 rounded bg-stone-300 sm:hidden" />
+        <div className="flex justify-between items-center">
+          <h2 id="acct-title" className="text-xl font-bold" style={{ fontFamily: '"Georgia", serif' }}>
+            {done ? 'Account created' : 'Create an account'}
+          </h2>
+          <button onClick={onClose} aria-label="Close"
+            className="w-9 h-9 rounded-full bg-stone-100 text-stone-600 flex items-center justify-center hover:bg-stone-200">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                 strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6L6 18" /></svg>
+          </button>
+        </div>
+
+        {done ? (
+          <>
+            <p className="text-sm text-stone-700 leading-relaxed">
+              On any other phone or computer, choose <strong>Sign in</strong> and enter
+              username <strong>{cleanName(done)}</strong> and your password. Everything you've played comes with you.
+            </p>
+            <button onClick={onClose}
+              className="h-11 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold">
+              Done
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-stone-600 leading-relaxed">
+              Add a password so you can sign in on any device. {what.charAt(0).toUpperCase() + what.slice(1)} stay with your account.
+            </p>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="acct-user" className="text-sm font-medium text-stone-700">Username</label>
+              <input id="acct-user" type="text" value={username} maxLength={20} autoComplete="username"
+                autoCapitalize="off" spellCheck={false}
+                onChange={(e) => { setUsername(e.target.value); setStatus(null); }}
+                className="h-11 px-3 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500" />
+              <p className="text-[11.5px] text-stone-500 leading-snug">
+                {renaming && trimmed
+                  ? <>Your name changes from <strong>{cleanName(name)}</strong> to <strong>{cleanName(trimmed)}</strong>, and everything moves with it.</>
+                  : 'This is the name on the leaderboard. You can change it here if you like.'}
+              </p>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="acct-pw" className="text-sm font-medium text-stone-700">Password</label>
+              <div className="relative">
+                <input id="acct-pw" type={showPw ? 'text' : 'password'} value={password} maxLength={64} autoFocus
+                  autoComplete="new-password"
+                  onChange={(e) => { setPassword(e.target.value); if (status === 'weak') setStatus(null); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+                  className="w-full h-11 pl-3 pr-16 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500" />
+                <button type="button" onClick={() => setShowPw((v) => !v)}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-9 px-2 text-xs font-medium text-stone-600 hover:text-stone-900">
+                  {showPw ? 'Hide' : 'Show'}
+                </button>
+              </div>
+              <p className="text-[11.5px] text-stone-500">At least 4 characters.</p>
+            </div>
+            {blocked && <p className="text-sm text-red-700">That name isn't allowed. Please choose another.</p>}
+            {status === 'taken' && <p className="text-sm text-red-700">That username is taken. Pick a different one.</p>}
+            {status === 'exists' && <p className="text-sm text-red-700">This name already has an account.</p>}
+            {status === 'weak' && <p className="text-sm text-red-700">Passwords need 4 to 64 characters.</p>}
+            {status === 'invalid' && !blocked && <p className="text-sm text-red-700">That name can't be used. Try another.</p>}
+            {(status === 'unauthorized' || status === 'unavailable') && (
+              <p className="text-sm text-amber-700">Couldn't confirm this device owns {cleanName(name)}, or couldn't reach the server. Try again in a moment.</p>
+            )}
+            <button onClick={submit} disabled={!can}
+              className="h-12 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
+              {busy ? 'Creating…' : 'Create account'}
+            </button>
+            <p className="text-[11.5px] text-stone-500 text-center">Your sync code keeps working too.</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ===== Main app =====
 export default function App() {
   const [todayKey, setTodayKey] = useState(() => utcDateKey());
@@ -5214,6 +5471,16 @@ export default function App() {
     return v === null ? null : v === 'all' ? 'all' : Number(v);
   });
   const [sheet, setSheet] = useState(null);               // {mode, code}
+  // Does the current name have an account (password)? null = unknown yet.
+  const [hasAccount, setHasAccount] = useState(null);
+  const [accountSheet, setAccountSheet] = useState(false);
+  useEffect(() => {
+    setHasAccount(null);
+    if (!name || !USE_SUPABASE) return;
+    let cancelled = false;
+    Storage.nameHasPassword(name).then((v) => { if (!cancelled) setHasAccount(v); });
+    return () => { cancelled = true; };
+  }, [name]);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [groupView, setGroupView] = useState(null);       // {id, justCreated}
 
@@ -5510,6 +5777,7 @@ export default function App() {
       const r = await Storage.signInPassword(n, password);
       if (r === 'wrong') return 'wrong_password';
       if (r === 'locked') return 'locked';
+      if (r === 'no_password') return 'no_account';
       if (r !== 'ok') return 'unavailable';
       secret = Storage.ensureSecret();
       res = 'ok';
@@ -5523,7 +5791,27 @@ export default function App() {
 
     // 'claimed' (new name), 'ok' (already ours / valid sync code), or
     // 'unavailable' (offline — fail open, the server still gates writes).
-    if (syncCode && res === 'ok') Storage.setSecret(secret);  // adopt the synced identity
+    if (syncCode && res === 'ok') {
+      Storage.setSecret(secret);  // adopt the synced identity
+      Storage.noteEvent('sync_code_used');
+    }
+    await finishSignIn(n, res);
+    return 'ok';
+  };
+
+  // New player creating an account (username + password).
+  const handleCreateAccount = async (n, password) => {
+    const r = await Storage.createAccount(n, password, null);
+    if (r === 'created' || r === 'upgraded') {
+      setHasAccount(true);
+      await finishSignIn(n, 'ok');
+      return 'ok';
+    }
+    if (r === 'taken' || r === 'exists') return 'taken';
+    return r;  // 'weak' | 'invalid' | 'unavailable'
+  };
+
+  const finishSignIn = async (n, res) => {
     await Storage.setName(n);
     // Arrived from a group link: join now, before the name effect fires, so
     // the first board they see already includes the group.
@@ -5537,7 +5825,6 @@ export default function App() {
     }
     setNameState(n);
     setView('game');
-    return 'ok';
   };
 
   const refreshLeaderboard = async () => {
@@ -5634,6 +5921,7 @@ export default function App() {
         <SharedSvgDefs />
         <PreviewModeBanner />
         <NameEntry onSubmit={handleNameSubmit}
+                   onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
                    joining={pendingJoinRef.current ? joinPreview : null} />
       </>
     );
@@ -5663,6 +5951,10 @@ export default function App() {
       <SharedSvgDefs />
       <PreviewModeBanner />
       <Header dateKey={headerDate} name={name} onRename={() => setView('rename')}
+              onCreateAccount={hasAccount === false ? () => {
+                if (view === 'game' && !currentResult) setUserPaused(true);
+                setAccountSheet(true);
+              } : undefined}
               onGroups={USE_SUPABASE ? openGroups : undefined} />
       <TabBar activeTab={activeTab} onChange={handleTabChange} />
 
@@ -5724,6 +6016,22 @@ export default function App() {
             setView('leaderboard');
           }}
           onPlayerClick={openPlayerStats}
+        />
+      )}
+
+      {accountSheet && name && (
+        <CreateAccountSheet
+          name={name}
+          puzzles={Object.keys(myResults || {}).length}
+          groupsCount={groups.length}
+          onClose={() => setAccountSheet(false)}
+          onDone={async (finalName, renamed) => {
+            if (renamed) {
+              await Storage.setName(finalName);
+              setNameState(finalName);
+            }
+            setHasAccount(true);
+          }}
         />
       )}
 
