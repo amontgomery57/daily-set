@@ -695,6 +695,65 @@ const Storage = {
     if (!USE_SUPABASE) return;
     sbRpc('note_event', { p_event: event }).catch(() => {});
   },
+
+  // --- My account (Dec 2026) --------------------------------------------
+  // Every action that changes or removes an account asks for its password
+  // too (when it has one): many players share classroom computers.
+  // -> {ok, name, hasPassword, devices, joined, puzzles} | null
+  async accountInfo(name) {
+    if (!USE_SUPABASE || !name) return null;
+    try { return await sbRpc('account_info', { p_name: name, p_secret: Storage.ensureSecret() }); }
+    catch { return null; }
+  },
+  async _acct(fn, args) {
+    if (!USE_SUPABASE) return 'unavailable';
+    try {
+      const r = await sbRpc(fn, { p_secret: Storage.ensureSecret(), ...args });
+      return typeof r === 'string' ? r : 'unavailable';
+    } catch { return 'unavailable'; }
+  },
+  // -> 'ok' | 'wrong' | 'locked' | 'weak' | 'no_password' | 'unauthorized' | 'unavailable'
+  changePassword(name, oldPw, newPw) {
+    return Storage._acct('change_password', { p_name: name, p_old: oldPw, p_new: newPw });
+  },
+  // -> 'ok' | 'taken' | 'invalid' | 'wrong' | 'locked' | 'unauthorized' | 'unavailable'
+  async changeUsername(name, password, next) {
+    const r = await Storage._acct('change_username', { p_name: name, p_password: password || null, p_new: next });
+    if (r === 'ok') invalidateCachePrefix('');
+    return r;
+  },
+  signOutOthers(name, password) {
+    return Storage._acct('sign_out_others', { p_name: name, p_password: password || null });
+  },
+  signOutDevice(name) {
+    return Storage._acct('sign_out_device', { p_name: name });
+  },
+  async deleteAccount(name, password) {
+    const r = await Storage._acct('delete_account', { p_name: name, p_password: password || null });
+    if (r === 'ok') invalidateCachePrefix('');
+    return r;
+  },
+  // Combine another name into this one. kind: 'password' | 'code'.
+  // commit=false previews: {status:'ok', other, puzzles, overlap, last, archive, groups}
+  // commit=true: {status:'combined', other}. Other statuses: not_found, same,
+  // bad_code, needs_password, no_password, wrong, locked, unauthorized.
+  async combineNames(name, other, proof, kind, commit) {
+    if (!USE_SUPABASE) return { status: 'unavailable' };
+    try {
+      const r = await sbRpc('combine_names', { p_name: name, p_secret: Storage.ensureSecret(), p_other: other,
+        p_proof: proof, p_kind: kind, p_commit: !!commit });
+      if (commit && r?.status === 'combined') invalidateCachePrefix('');
+      return r || { status: 'unavailable' };
+    } catch { return { status: 'unavailable' }; }
+  },
+  // Personal stats beyond player_days: set-type speeds, accuracy, standing.
+  async loadMyStats(name) {
+    if (!USE_SUPABASE || !name) return null;
+    return cachedFetch(`me:${name}`, HISTORY_CACHE_TTL_MS, () => sbRpc('my_stats', { p_name: name }));
+  },
+  signOutLocal() {
+    try { localStorage.removeItem(LS_NAME); } catch { /* ignore */ }
+  },
   async getMyResult(dateKey, playerName) {
     if (USE_SUPABASE && playerName) {
       try {
@@ -1265,16 +1324,16 @@ function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
         )}
         {name && onRename && (
           <div className="absolute top-1.5 right-3 flex flex-col items-end leading-tight text-right">
-            <button onClick={onRename} className="flex flex-col items-end group" title="Change your name">
+            <button onClick={onRename} className="flex flex-col items-end group" title="My account">
               <span className="text-[9px] uppercase tracking-wider text-red-200 font-semibold">
                 playing as
               </span>
               <span className="text-[12px] font-semibold text-white max-w-[110px] truncate
                                group-hover:underline underline-offset-2">
-                {cleanName(name)}{onCreateAccount ? ' ›' : ''}
+                {cleanName(name)} ›
               </span>
               {!onCreateAccount && (
-                <span className="text-[9px] text-red-200 group-hover:text-white">Change ›</span>
+                <span className="text-[9px] text-red-200 group-hover:text-white">My account</span>
               )}
             </button>
             {onCreateAccount && (
@@ -1347,8 +1406,8 @@ function GroupIcon({ size = 14 }) {
 //                 a sync code for names made before accounts existed),
 //       'device' (no account: name only, remembered by this device),
 //       'rename' (existing player changing name; shows their sync code).
-function NameEntry({ initial, onSubmit, onCreate, onCancel, mySecret, joining }) {
-  const [mode, setMode] = useState(initial ? 'rename' : (onCreate ? 'create' : 'device'));
+function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecret, joining }) {
+  const [mode, setMode] = useState(initialMode || (initial ? 'rename' : (onCreate ? 'create' : 'device')));
   const [input, setInput] = useState(initial || '');
   const [syncCode, setSyncCode] = useState('');
   const [showSync, setShowSync] = useState(false);
@@ -2108,7 +2167,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
           )}
           <button onClick={onRename}
             className="text-xs text-stone-400 hover:text-stone-600">
-            Playing as <span className="font-medium">{name}</span> · Change name
+            Playing as <span className="font-medium">{name}</span> · My account
           </button>
         </div>
       </div>
@@ -2565,17 +2624,227 @@ const EXAMPLE_SETS = {
 };
 
 
-function StatsContent({ currentName, onOpenScoring }) {
+// ===== Stats: Me =====
+// The player's own numbers. Daily results only (archive replays don't count),
+// medians throughout. days: player_days rows [date, time, rank, n, level];
+// me: my_stats payload; field: the community stats (for "everyone" columns).
+function MyStats({ days, me, field, todayKey, onOpenArchive }) {
+  const m = useMemo(() => {
+    const byDate = {};
+    for (const [d, t, , , level] of days) byDate[d] = { t: Number(t), level };
+    const dates = Object.keys(byDate).sort();
+    const times = dates.map((d) => byDate[d].t);
+    // Streaks: consecutive days played on the day. The current streak is
+    // still alive if today isn't played yet but yesterday was.
+    let best = 0, run = 0, prev = null;
+    for (const d of dates) {
+      run = prev && addDaysKey(prev, 1) === d ? run + 1 : 1;
+      best = Math.max(best, run); prev = d;
+    }
+    let cur = 0;
+    let c = byDate[todayKey] ? todayKey : addDaysKey(todayKey, -1);
+    while (byDate[c]) { cur++; c = addDaysKey(c, -1); }
+    const last30 = [];
+    for (let i = 29; i >= 0; i--) { const d = addDaysKey(todayKey, -i); last30.push({ d, t: byDate[d]?.t ?? null }); }
+    const l30 = last30.filter((x) => x.t != null).map((x) => x.t);
+    const l30Med = medianOf(l30);
+    const l30Cap = l30.length ? Math.min(Math.max(...l30), (l30Med || 0) * 3) : 1;
+    const byLevel = {};
+    for (const lv of DIFFICULTY_ORDER) {
+      const ts = dates.filter((d) => byDate[d].level === lv).map((d) => byDate[d].t);
+      byLevel[lv] = { med: medianOf(ts), n: ts.length };
+    }
+    // 12-week calendar, Monday-first columns ending with this week.
+    const start = addDaysKey(mondayOf(todayKey), -7 * 11);
+    const weeks = [];
+    for (let w = 0; w < 12; w++) {
+      const col = [];
+      for (let i = 0; i < 7; i++) { const d = addDaysKey(start, w * 7 + i); col.push({ d, on: !!byDate[d], future: d > todayKey }); }
+      weeks.push(col);
+    }
+    return {
+      n: dates.length, since: dates[0] || null, cur, best,
+      typical: medianOf(times), fastest: times.length ? Math.min(...times) : null,
+      last30, l30n: l30.length, l30Med, l30Cap: l30Cap || 1, byLevel, weeks,
+      calCount: weeks.flat().filter((x) => x.on).length,
+    };
+  }, [days, todayKey]);
+
+  const card = "bg-white rounded-lg shadow-sm p-3 mb-3";
+  const ctitle = "text-[13px] font-bold text-stone-900 mb-0.5";
+  const csub = "text-[11px] text-stone-400 mb-3 leading-snug";
+  const mono = { fontFamily: '"Menlo", monospace' };
+  const sinceLbl = m.since ? new Date(dateKeyToUTC(m.since)).toLocaleDateString(undefined,
+    { month: 'short', year: '2-digit', timeZone: 'UTC' }).replace(' ', " '") : null;
+
+  const tiles = [
+    { v: m.cur, l: 'day streak', sub: `best ${m.best}` },
+    { v: m.n, l: m.n === 1 ? 'puzzle' : 'puzzles', sub: sinceLbl ? `since ${sinceLbl}` : null },
+    { v: formatCompact(m.typical), l: 'typical time', sub: 'your median' },
+    { v: formatCompact(m.fastest), l: 'best time', sub: m.fastest != null ? formatMmSs1(m.fastest) : null },
+  ];
+
+  const fieldGrad = {};
+  for (const g of (field.gradient || [])) fieldGrad[g.nvary] = g.median;
+  const myGrad = {};
+  for (const g of (me?.gradient || [])) myGrad[g.nvary] = g;
+  const gradRows = [1, 2, 3, 4].filter((k) => myGrad[k]?.n >= 3 && fieldGrad[k] != null);
+  const gradMax = Math.max(1, ...gradRows.map((k) => Math.max(myGrad[k].median, fieldGrad[k])));
+  const fieldLv = me?.field?.byLevel || {};
+  const lvRows = DIFFICULTY_ORDER.filter((lv) => m.byLevel[lv].n > 0);
+  const acc = me?.acc, facc = me?.field?.acc;
+  const pct = (a) => (a && a.n ? Math.round((100 * a.clean) / a.n) : null);
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2 mb-3">
+        {tiles.map((x) => (
+          <div key={x.l} className="bg-white rounded-lg shadow-sm px-3 py-2.5">
+            <div className="text-[22px] font-extrabold text-red-800 tabular-nums leading-tight" style={mono}>{x.v}</div>
+            <div className="text-[11.5px] font-semibold text-stone-700">{x.l}</div>
+            {x.sub && <div className="text-[10.5px] text-stone-400">{x.sub}</div>}
+          </div>
+        ))}
+      </div>
+
+      <div className={card}>
+        <div className={ctitle}>Last 30 days</div>
+        <div className={csub}>
+          {m.l30n ? <>{m.l30n} day{m.l30n === 1 ? '' : 's'} played · median {formatCompact(m.l30Med)}</> : 'No puzzles in the last 30 days.'}
+        </div>
+        <div className="relative flex items-end gap-[2px]" style={{ height: 84 }}>
+          {m.l30Med != null && (
+            <div className="absolute left-0 right-0 border-t border-dashed border-stone-400"
+                 style={{ bottom: `${Math.min(100, (100 * m.l30Med) / m.l30Cap)}%` }} aria-hidden="true" />
+          )}
+          {m.last30.map((x) => (
+            <div key={x.d} className="flex-1 h-full flex items-end"
+                 title={x.t != null ? `${formatShortDate(x.d)}: ${formatMmSs1(x.t)}` : `${formatShortDate(x.d)}: not played`}>
+              {x.t != null
+                ? <div className="w-full rounded-t-sm bg-red-700" style={{ height: `${Math.max(4, Math.min(100, (100 * x.t) / m.l30Cap))}%` }} />
+                : <div className="w-full h-[3px] rounded bg-stone-200" />}
+            </div>
+          ))}
+        </div>
+        <div className="flex justify-between text-[9.5px] text-stone-400 mt-1">
+          <span>{formatShortDate(m.last30[0].d)}</span><span>taller = slower · dashed = median</span><span>today</span>
+        </div>
+      </div>
+
+      <div className={card}>
+        <div className={ctitle}>Days you played</div>
+        <div className={csub}>Last 12 weeks · {m.calCount} of the day's puzzles solved on the day</div>
+        <div className="flex gap-[3px] justify-center">
+          <div className="flex flex-col gap-[3px] mr-1 text-[8.5px] text-stone-400 leading-none">
+            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((l, i) => (
+              <div key={i} className="h-[17px] flex items-center">{i % 2 === 0 ? l : ''}</div>
+            ))}
+          </div>
+          {m.weeks.map((col, w) => (
+            <div key={w} className="flex flex-col gap-[3px]">
+              {col.map((c) => (
+                <div key={c.d} title={formatShortDate(c.d)}
+                     className={`w-[17px] h-[17px] rounded-[3px]
+                       ${c.future ? 'bg-transparent' : c.on ? 'bg-red-700' : 'bg-stone-100'}
+                       ${c.d === todayKey ? 'ring-2 ring-stone-900 ring-offset-1' : ''}`} />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {gradRows.length > 0 && (
+        <div className={card}>
+          <div className={ctitle}>How fast you spot each kind of set</div>
+          <div className={csub}>Median seconds to find a set, by how many of its four attributes vary.</div>
+          {gradRows.map((k) => (
+            <div key={k} className="py-2 border-t border-stone-100 first:border-t-0">
+              <div className="text-[11.5px] font-bold text-stone-800 mb-1">
+                {k === 4 ? 'All 4 vary' : `${k} ${k === 1 ? 'varies' : 'vary'}`}
+              </div>
+              {[['You', myGrad[k].median, 'bg-red-700', 'text-red-800'], ['Everyone', fieldGrad[k], 'bg-stone-300', 'text-stone-500']].map(([l, v, bg, tc]) => (
+                <div key={l} className="flex items-center gap-2 mt-0.5">
+                  <span className="text-[10px] text-stone-500 w-14">{l}</span>
+                  <div className="flex-1 h-2.5 bg-stone-50 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${bg}`} style={{ width: `${(100 * v) / gradMax}%` }} />
+                  </div>
+                  <span className={`text-[11px] font-extrabold tabular-nums w-10 text-right ${tc}`} style={mono}>{secFmt(v)}</span>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {lvRows.length > 0 && (
+        <div className={card}>
+          <div className={ctitle}>By difficulty</div>
+          <div className={csub}>Median solve time on each kind of puzzle.</div>
+          <div className="grid grid-cols-[1fr_auto_auto] gap-x-4 gap-y-1.5 items-baseline text-[12px]">
+            <span /><span className="text-[10px] text-stone-400 font-semibold text-right">YOU</span>
+            <span className="text-[10px] text-stone-400 font-semibold text-right">EVERYONE</span>
+            {lvRows.map((lv) => (
+              <React.Fragment key={lv}>
+                <span className="text-stone-700">
+                  <DifficultyBadge difficulty={{ level: lv }} showLabel />
+                  <span className="text-[10px] text-stone-400 ml-1.5">{m.byLevel[lv].n}</span>
+                </span>
+                <span className="font-extrabold text-red-800 tabular-nums text-right" style={mono}>{formatCompact(m.byLevel[lv].med)}</span>
+                <span className="font-bold text-stone-500 tabular-nums text-right" style={mono}>{formatCompact(fieldLv[lv] ?? null)}</span>
+              </React.Fragment>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {acc && acc.n > 0 && facc && (
+        <div className={card}>
+          <div className={ctitle}>Accuracy</div>
+          <div className={csub}>Puzzles finished without once picking three cards that weren't a set. Based on your {acc.n} puzzle{acc.n === 1 ? '' : 's'} with guesses recorded.</div>
+          <div className="grid grid-cols-2 gap-2">
+            {[['You', acc, 'text-red-800'], ['Everyone', facc, 'text-stone-500']].map(([l, a, tc]) => (
+              <div key={l} className="rounded-lg bg-stone-50 border border-stone-100 py-2.5 text-center">
+                <div className={`text-[20px] font-extrabold tabular-nums ${tc}`} style={mono}>{pct(a)}%</div>
+                <div className="text-[10.5px] text-stone-500">{l} · no wrong guesses</div>
+                <div className="text-[10px] text-stone-400 mt-0.5">median wrong guesses {Math.round(a.medBad ?? 0)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <button onClick={onOpenArchive}
+        className="w-full flex justify-between items-center h-11 px-3 mb-1 rounded-lg bg-white shadow-sm text-[13px] font-semibold text-stone-800">
+        <span>Every puzzle you've played</span><span className="text-red-700">›</span>
+      </button>
+    </>
+  );
+}
+
+function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange, onOpenArchive }) {
   // All aggregation happens server-side (stats_page RPC, cached ~10 min on
   // the server); this just reshapes the result into what the cards draw.
+  // Two views: Me (this player's own numbers) and Everyone (community stats
+  // with the player's own marks on them).
   const [raw, setRaw] = useState(null);
+  const [me, setMe] = useState(undefined);     // my_stats payload; undefined = loading
+  const [days, setDays] = useState(undefined); // player_days rows
+  const [showMore, setShowMore] = useState(false);
   useEffect(() => {
     let cancelled = false;
     Storage.loadStatsPage(currentName)
       .then((d) => { if (!cancelled) setRaw(d || {}); })
       .catch(() => { if (!cancelled) setRaw({}); });
+    Storage.loadMyStats(currentName)
+      .then((d) => { if (!cancelled) setMe(d || null); })
+      .catch(() => { if (!cancelled) setMe(null); });
+    Storage.loadPlayerDays(currentName)
+      .then((d) => { if (!cancelled) setDays(Array.isArray(d) ? d : []); })
+      .catch(() => { if (!cancelled) setDays([]); });
     return () => { cancelled = true; };
   }, [currentName]);
+  // Nothing played yet: Me has nothing to show, so open on Everyone.
+  const tab = view === 'everyone' || (days && days.length === 0) ? 'everyone' : 'me';
 
   const stats = useMemo(() => {
     if (!raw) return null;
@@ -2622,17 +2891,46 @@ function StatsContent({ currentName, onOpenScoring }) {
     };
   }, [raw]);
 
+  const toggle = (
+    <div role="tablist" aria-label="Whose stats" className="grid grid-cols-2 gap-1 p-1 mb-3 rounded-lg bg-stone-200/70">
+      {[['me', 'Me'], ['everyone', 'Everyone']].map(([k, l]) => (
+        <button key={k} role="tab" aria-selected={tab === k} onClick={() => onViewChange(k)}
+          className={`h-9 rounded-md text-[13px] font-semibold transition-colors
+                      ${tab === k ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (tab === 'me') {
+    if (days === undefined || me === undefined || !stats) {
+      return <main className="flex-1 p-3 max-w-2xl w-full mx-auto">{toggle}
+        <div className="text-center text-stone-500 py-10">Loading…</div></main>;
+    }
+    return (
+      <main className="flex-1 p-3 max-w-2xl w-full mx-auto">
+        {toggle}
+        <MyStats days={days} me={me} field={stats} todayKey={todayKey} onOpenArchive={onOpenArchive} />
+      </main>
+    );
+  }
+
   if (!stats) {
-    return <main className="flex-1 flex items-center justify-center text-stone-500">Loading…</main>;
+    return <main className="flex-1 p-3 max-w-2xl w-full mx-auto">{toggle}
+      <div className="text-center text-stone-500 py-10">Loading…</div></main>;
   }
 
   const S = stats;
   const card = "bg-white rounded-lg shadow-sm p-3 mb-3";
   const ctitle = "text-[13px] font-bold text-stone-900 mb-0.5";
   const csub = "text-[11px] text-stone-400 mb-3 leading-snug";
+  const myGrad = {};
+  for (const g of (me?.gradient || [])) if (g.n >= 5) myGrad[g.nvary] = g.median;
 
   return (
     <main className="flex-1 p-3 max-w-2xl w-full mx-auto">
+      {toggle}
       {/* hero */}
       <div className="grid grid-cols-3 gap-2 mb-3">
         {[[S.totalSolves.toLocaleString(), 'solves'],
@@ -2645,6 +2943,27 @@ function StatsContent({ currentName, onOpenScoring }) {
           </div>
         ))}
       </div>
+
+      {me?.standing && me.median != null && (
+        <div className={card}>
+          <div className={ctitle}>Where you stand</div>
+          <div className="text-[12.5px] text-stone-700 leading-snug mt-1">
+            Your typical time, <b className="tabular-nums">{formatCompact(me.median)}</b>, is faster than{' '}
+            <b>{me.standing.faster}%</b> of the {me.standing.of.toLocaleString()} players with 5+ puzzles.
+          </div>
+          <div className="relative h-2 rounded-full mt-3 mb-1"
+               style={{ background: 'linear-gradient(90deg,#e7e5e4,#b91c1c)' }}>
+            <div className="absolute -top-1 w-1 h-4 rounded bg-stone-900"
+                 style={{ left: `calc(${Math.min(100, Math.max(0, me.standing.faster))}% - 2px)` }} />
+          </div>
+          <div className="flex justify-between text-[9.5px] text-stone-400">
+            <span>slower</span><span>faster</span>
+          </div>
+          {me.n < 5 && (
+            <div className="text-[10.5px] text-stone-400 mt-1.5">Based on your first {me.n} puzzle{me.n === 1 ? '' : 's'}.</div>
+          )}
+        </div>
+      )}
 
       {/* section header */}
       <div className="text-center mb-2.5 px-1">
@@ -2672,22 +2991,33 @@ function StatsContent({ currentName, onOpenScoring }) {
                 Varies in {g.nvary} attribute{g.nvary > 1 ? 's' : ''}
               </div>
               <div className="flex items-center gap-1.5 mt-1">
-                <div className="flex-1 h-2 bg-stone-100 rounded-full overflow-hidden">
+                <div className="relative flex-1 h-2 bg-stone-100 rounded-full">
                   <div className="h-full rounded-full"
                        style={{ width: `${(100 * (g.median || 0)) / S.gMax}%`,
                                 background: 'linear-gradient(90deg,#e6a8a3,#b91c1c)' }} />
+                  {myGrad[g.nvary] != null && (
+                    <div className="absolute -top-1 w-[3px] h-4 rounded bg-stone-900" title="You"
+                         style={{ left: `calc(${Math.min(100, (100 * myGrad[g.nvary]) / S.gMax)}% - 1.5px)` }} />
+                  )}
                 </div>
                 <span className="text-[11.5px] font-extrabold text-red-800 tabular-nums w-9 text-right"
                       style={{ fontFamily: '"Menlo", monospace' }}>{secFmt(g.median)}</span>
               </div>
               <div className="text-[9.5px] text-stone-400 mt-1">
                 found <b className="text-stone-600">first</b> {pctFmt(g.pctFirst)} · <b className="text-stone-600">last</b> {pctFmt(g.pctLast)}
+                {myGrad[g.nvary] != null && <> · <b className="text-stone-900">you {secFmt(myGrad[g.nvary])}</b></>}
               </div>
             </div>
           </div>
         ))}
       </div>
 
+      <button onClick={() => setShowMore((v) => !v)} aria-expanded={showMore}
+        className="w-full flex justify-between items-center h-11 px-3 mb-3 rounded-lg bg-white shadow-sm text-[13px] font-semibold text-stone-800">
+        <span>More on how sets are found</span>
+        <span className="text-red-700">{showMore ? '−' : '›'}</span>
+      </button>
+      {showMore && (<>
       {/* CARD B — shading */}
       <div className={card}>
         <div className={ctitle}>Find time by shading</div>
@@ -2799,6 +3129,8 @@ function StatsContent({ currentName, onOpenScoring }) {
           <span className="text-amber-600 font-semibold">slower →</span>
         </div>
       </div>
+
+      </>)}
 
       {/* records + personal best */}
       <div className={card}>
@@ -5296,6 +5628,405 @@ function moveLocalResults(from, to) {
   } catch { /* ignore */ }
 }
 
+function clearLocalResults(name) {
+  try {
+    const src = mineKey(name, ''), keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(src)) keys.push(k);
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch { /* ignore */ }
+}
+
+const ACCT_MSG = {
+  wrong: 'That password is wrong.',
+  locked: 'Too many wrong tries. Wait 15 minutes and try again.',
+  weak: 'Passwords need 4 to 64 characters.',
+  taken: 'That username is taken. Pick a different one.',
+  invalid: "That name can't be used. Try another.",
+  unauthorized: "Couldn't confirm this device is signed in to this name.",
+  unavailable: "Couldn't reach the server. Try again in a moment.",
+  no_password: "This name doesn't have a password yet.",
+};
+
+function PwInput({ id, label, value, onChange, onEnter, autoComplete = 'current-password', autoFocus }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-[12.5px] font-semibold text-stone-700">{label}</label>
+      <div className="relative">
+        <input id={id} type={show ? 'text' : 'password'} value={value} maxLength={64} autoComplete={autoComplete}
+          autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) onEnter(); }}
+          className="w-full h-11 pl-3 pr-16 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500" />
+        <button type="button" onClick={() => setShow((v) => !v)}
+          className="absolute right-1 top-1/2 -translate-y-1/2 h-9 px-2 text-xs font-medium text-stone-600 hover:text-stone-900">
+          {show ? 'Hide' : 'Show'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ===== My account =====
+// Opened by tapping your name in the header. Players with a password manage
+// their sign-in here; players without one get the Create account card first.
+function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOpenStats, onOpenGroup,
+                          onOpenJoin, onCreateAccount, onChangeName, onSwitch, onRenamed, onSignedOut,
+                          onCombined, onDeleted }) {
+  const [info, setInfo] = useState(null);
+  const [panel, setPanel] = useState(null);   // username | password | others | signout | delete | combine
+  const [f, setF] = useState({});             // form fields for the open panel
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);       // {panel, text, ok}
+  const [showCode, setShowCode] = useState(false);
+  const secret = Storage.getSecret() || '';
+
+  const loadInfo = () => Storage.accountInfo(name).then(setInfo);
+  useEffect(() => {
+    let cancelled = false;
+    Storage.accountInfo(name).then((v) => { if (!cancelled) setInfo(v); });
+    return () => { cancelled = true; };
+  }, [name, hasAccount]);
+
+  const open = (p) => { setPanel(panel === p ? null : p); setF({}); setMsg(null); };
+  const set = (k) => (v) => { setF((x) => ({ ...x, [k]: v })); setMsg(null); };
+  const run = async (fn, okText, after) => {
+    setBusy(true); setMsg(null);
+    const r = await fn();
+    setBusy(false);
+    if (r === 'ok') { setMsg({ panel: null, text: okText, ok: true }); setPanel(null); setF({}); if (after) after(); }
+    else setMsg({ panel, text: ACCT_MSG[r] || ACCT_MSG.unavailable });
+  };
+
+  if (panel === 'combine') {
+    return <CombineNames name={name} onBack={() => setPanel(null)}
+                         onCombined={(other) => { onCombined(other); loadInfo(); }} />;
+  }
+
+  const devices = info?.devices || 1;
+  const sinceLbl = since ? new Date(dateKeyToUTC(since)).toLocaleDateString(undefined,
+    { month: 'short', year: 'numeric', timeZone: 'UTC' }) : null;
+  const count = info?.puzzles ?? puzzles;
+  const section = "bg-white rounded-lg shadow-sm overflow-hidden mb-3";
+  const shead = "px-3.5 py-2.5 bg-stone-50 border-b border-stone-200 text-[10.5px] font-bold tracking-wider text-stone-500";
+  const row = "flex items-center gap-2.5 px-3.5 py-2.5 border-b border-stone-100 last:border-b-0";
+  const smallBtn = "h-9 px-3 rounded-lg border border-stone-300 bg-white text-stone-700 text-[12px] font-semibold hover:bg-stone-50 flex-shrink-0";
+  const primary = "h-11 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[14px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
+  const err = (p) => msg && msg.panel === p && !msg.ok && <p className="text-[12.5px] text-red-700">{msg.text}</p>;
+  const linkRow = (label, sub, onClick, key) => (
+    <button key={key} onClick={onClick} className={`${row} w-full text-left hover:bg-stone-50`}>
+      <span className="flex-1 min-w-0 leading-snug">
+        <span className="block text-[14px] font-semibold text-stone-900">{label}</span>
+        {sub && <span className="block text-[11.5px] text-stone-500">{sub}</span>}
+      </span>
+      <span className="text-red-700" aria-hidden="true">›</span>
+    </button>
+  );
+
+  return (
+    <main className="flex-1 p-3 max-w-md w-full mx-auto">
+      <button onClick={onBack} className="text-[13px] font-semibold text-red-700 hover:text-red-900 mb-3">‹ Back</button>
+
+      <div className="flex items-center gap-3 mb-3">
+        <div className={`w-[52px] h-[52px] rounded-full flex items-center justify-center flex-shrink-0 text-[24px] font-bold
+                         ${hasAccount ? 'bg-red-700 text-white' : 'bg-stone-200 text-stone-700'}`}
+             style={{ fontFamily: '"Georgia", serif' }} aria-hidden="true">
+          {cleanName(name).charAt(0).toUpperCase()}
+        </div>
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold truncate" style={{ fontFamily: '"Georgia", serif' }}>{cleanName(name)}</h1>
+          <div className="text-[12px] text-stone-500">
+            {[sinceLbl && `Playing since ${sinceLbl}`, `${count} puzzle${count === 1 ? '' : 's'}`,
+              hasAccount === false && 'only this device knows you'].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+      </div>
+
+      {msg?.ok && msg.text && (
+        <div role="status" className="mb-3 px-3 py-2.5 rounded-lg bg-green-50 border border-green-200 text-[13px] text-green-900">{msg.text}</div>
+      )}
+
+      <div className={section}>{linkRow('My stats', null, onOpenStats)}</div>
+
+      {hasAccount === false && (
+        <div className="bg-white rounded-lg border-2 border-stone-800 p-3.5 mb-3 flex flex-col gap-2.5">
+          <h2 className="text-[15px] font-bold">Create an account</h2>
+          <p className="text-[12.5px] text-stone-600 leading-relaxed">
+            Add a password so you can sign in on any phone or computer. Your {count} puzzle{count === 1 ? '' : 's'}, stats and groups come with you.
+          </p>
+          <button onClick={onCreateAccount} className={primary}>Create account</button>
+        </div>
+      )}
+
+      {hasAccount && (
+        <div className={section}>
+          <h2 className={shead}>SIGN-IN</h2>
+          <div className={row}>
+            <span className="flex-1 leading-tight"><span className="block text-[11.5px] text-stone-500">Username</span>
+              <span className="block text-[14px] font-semibold">{cleanName(name)}</span></span>
+            <button onClick={() => open('username')} className={smallBtn} aria-expanded={panel === 'username'}>
+              {panel === 'username' ? 'Cancel' : 'Change'}</button>
+          </div>
+          {panel === 'username' && (
+            <div className="px-3.5 py-3 bg-stone-50 border-b border-stone-100 flex flex-col gap-2.5">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="acct-newname" className="text-[12.5px] font-semibold text-stone-700">New username</label>
+                <input id="acct-newname" type="text" maxLength={20} autoFocus autoCapitalize="off" spellCheck={false}
+                  value={f.next || ''} onChange={(e) => set('next')(e.target.value)}
+                  className="h-11 px-3 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500" />
+              </div>
+              <PwInput id="acct-pw-u" label="Your password" value={f.pw || ''} onChange={set('pw')} />
+              <p className="text-[11.5px] text-stone-500">Your puzzles, stats and groups move to the new name.</p>
+              {err('username')}
+              <button className={primary} disabled={busy || !(f.next || '').trim() || nameIsBlocked((f.next || '').trim()) || !f.pw}
+                onClick={() => { const nx = f.next.trim(); run(() => Storage.changeUsername(name, f.pw, nx), `Your username is now ${nx}.`, () => onRenamed(nx)); }}>
+                {busy ? 'Saving…' : 'Change username'}</button>
+            </div>
+          )}
+          <div className={row}>
+            <span className="flex-1 leading-tight"><span className="block text-[11.5px] text-stone-500">Password</span>
+              <span className="block text-[14px] font-semibold tracking-[0.15em]">••••••••</span></span>
+            <button onClick={() => open('password')} className={smallBtn} aria-expanded={panel === 'password'}>
+              {panel === 'password' ? 'Cancel' : 'Change'}</button>
+          </div>
+          {panel === 'password' && (
+            <div className="px-3.5 py-3 bg-stone-50 border-b border-stone-100 flex flex-col gap-2.5">
+              <PwInput id="acct-pw-old" label="Current password" value={f.old || ''} onChange={set('old')} autoFocus />
+              <PwInput id="acct-pw-new" label="New password" value={f.next || ''} onChange={set('next')} autoComplete="new-password" />
+              <p className="text-[11.5px] text-stone-500">At least 4 characters.</p>
+              {err('password')}
+              <button className={primary} disabled={busy || !f.old || (f.next || '').length < 4}
+                onClick={() => run(() => Storage.changePassword(name, f.old, f.next), 'Password changed.')}>
+                {busy ? 'Saving…' : 'Change password'}</button>
+            </div>
+          )}
+          <div className={row}>
+            <span className="flex-1 leading-tight"><span className="block text-[11.5px] text-stone-500">Signed in on</span>
+              <span className="block text-[14px] font-semibold">{devices} device{devices === 1 ? '' : 's'}</span></span>
+            {devices > 1 && (
+              <button onClick={() => open('others')} className={smallBtn} aria-expanded={panel === 'others'}>
+                {panel === 'others' ? 'Cancel' : 'Sign out others'}</button>
+            )}
+          </div>
+          {panel === 'others' && (
+            <div className="px-3.5 py-3 bg-stone-50 flex flex-col gap-2.5">
+              <p className="text-[12.5px] text-stone-600">Every other phone or computer will need your password to sign back in. This one stays signed in.</p>
+              <PwInput id="acct-pw-o" label="Your password" value={f.pw || ''} onChange={set('pw')} autoFocus />
+              {err('others')}
+              <button className={primary} disabled={busy || !f.pw}
+                onClick={() => run(() => Storage.signOutOthers(name, f.pw), 'Signed out of every other device.', loadInfo)}>
+                {busy ? 'Signing out…' : 'Sign out other devices'}</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className={section}>
+        <h2 className={shead}>MY GROUPS</h2>
+        {groups.map((g) => linkRow(g.name,
+          `${g.members?.length || 0} member${g.members?.length === 1 ? '' : 's'}${g.isOwner ? ' · you run it' : ''}`,
+          () => onOpenGroup(g.id), g.id))}
+        <button onClick={onOpenJoin} className={`${row} w-full text-left text-[13px] font-semibold text-red-700 hover:bg-stone-50`}>
+          + Join or start a group
+        </button>
+      </div>
+
+      <div className={section}>
+        <h2 className={shead}>OTHER NAMES</h2>
+        {linkRow(`Combine another name into ${cleanName(name)}`,
+          'Played under a different name before? Bring those puzzles here.', () => open('combine'))}
+        {!hasAccount && linkRow('Play under a different name', 'Starts fresh under a new name on this device', onChangeName)}
+        {linkRow('Sign in to a different account', 'Someone else on this device, or you under another name', onSwitch)}
+        <div className="px-3.5 py-3 flex flex-col gap-1.5">
+          <span className="text-[11.5px] text-stone-500 leading-snug">
+            {hasAccount
+              ? 'Backup sync code. Also opens this account on another device.'
+              : `Sync code for ${cleanName(name)}. Without an account, it's the only way back in on another device.`}
+          </span>
+          <div className="flex gap-2">
+            <input type="text" readOnly value={showCode ? secret : '•'.repeat(20)} aria-label="Sync code"
+              className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-stone-200 bg-stone-50 text-[12px] text-stone-600"
+              style={{ fontFamily: '"Menlo", monospace' }} onFocus={(e) => showCode && e.target.select()} />
+            <button onClick={() => setShowCode((v) => !v)} className={smallBtn}>{showCode ? 'Hide' : 'Show'}</button>
+            <CopyButton text={secret}
+              className="h-9 px-3 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-[12px] font-semibold flex-shrink-0" />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col items-start gap-1 px-1 mt-1">
+        {hasAccount && (
+          <>
+            <button onClick={() => open('signout')} className="py-2 text-[13px] font-semibold text-stone-700 hover:text-stone-900">
+              Sign out of this device</button>
+            {panel === 'signout' && (
+              <div className="w-full mb-2 p-3 rounded-lg bg-white shadow-sm flex flex-col gap-2.5">
+                <p className="text-[12.5px] text-stone-600">You'll need your password to sign back in here. Good to do on a shared computer.</p>
+                {err('signout')}
+                <button className={primary} disabled={busy}
+                  onClick={() => run(() => Storage.signOutDevice(name), '', () => { Storage.signOutLocal(); onSignedOut(); })}>
+                  {busy ? 'Signing out…' : 'Sign out'}</button>
+              </div>
+            )}
+          </>
+        )}
+        <button onClick={() => open('delete')} className="py-2 text-[13px] font-semibold text-red-700 hover:text-red-900">
+          Delete my account and history</button>
+        {panel === 'delete' && (
+          <div className="w-full mb-2 p-3 rounded-lg bg-white shadow-sm border border-red-200 flex flex-col gap-2.5">
+            <p className="text-[12.5px] text-stone-700 leading-relaxed">
+              This removes <strong>{cleanName(name)}</strong>, all {count} puzzle times and your group memberships for good. It can't be undone.
+            </p>
+            {hasAccount
+              ? <PwInput id="acct-pw-d" label="Your password" value={f.pw || ''} onChange={set('pw')} autoFocus />
+              : (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="acct-del-name" className="text-[12.5px] font-semibold text-stone-700">Type {cleanName(name)} to confirm</label>
+                  <input id="acct-del-name" type="text" autoCapitalize="off" spellCheck={false} value={f.confirm || ''}
+                    onChange={(e) => set('confirm')(e.target.value)}
+                    className="h-11 px-3 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500" />
+                </div>
+              )}
+            {err('delete')}
+            <button disabled={busy || (hasAccount ? !f.pw : (f.confirm || '').trim().toLowerCase() !== String(name).toLowerCase())}
+              onClick={() => run(() => Storage.deleteAccount(name, hasAccount ? f.pw : null), '', () => {
+                clearLocalResults(name); Storage.signOutLocal(); onDeleted();
+              })}
+              className="h-11 rounded-lg bg-white border-2 border-red-700 text-red-700 hover:bg-red-50 text-[14px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
+              {busy ? 'Deleting…' : 'Delete for good'}</button>
+          </div>
+        )}
+        <p className="text-[11px] text-stone-500 leading-snug">
+          Deleting removes your name, times and group memberships.{hasAccount ? " You'll be asked for your password first." : ''}
+        </p>
+      </div>
+    </main>
+  );
+}
+
+// Combine another name into this one. Proof of ownership is that name's
+// password, or its sync code if it has no password, so nobody can take
+// someone else's times. On days both names played, the earlier finish counts.
+function CombineNames({ name, onBack, onCombined }) {
+  const [other, setOther] = useState('');
+  const [kind, setKind] = useState('code');
+  const [proof, setProof] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [done, setDone] = useState(null);
+  const me = cleanName(name);
+  const o = other.trim();
+
+  const check = async () => {
+    setBusy(true); setStatus(null); setPreview(null);
+    const r = await Storage.combineNames(name, o, proof.trim(), kind, false);
+    setBusy(false);
+    if (r.status === 'ok') setPreview(r);
+    else { setStatus(r.status); if (r.status === 'needs_password') setKind('password'); if (r.status === 'no_password') setKind('code'); }
+  };
+  const commit = async () => {
+    setBusy(true); setStatus(null);
+    const r = await Storage.combineNames(name, o, proof.trim(), kind, true);
+    setBusy(false);
+    if (r.status === 'combined') { setDone(r.other); onCombined(r.other); }
+    else { setPreview(null); setStatus(r.status); }
+  };
+  const msgs = {
+    not_found: `No player is called ${o}.`,
+    same: "That's the name you're signed in as.",
+    bad_code: `That sync code doesn't match ${o}.`,
+    needs_password: `${o} has an account, so enter its password instead.`,
+    no_password: `${o} doesn't have a password. Use its sync code instead.`,
+    wrong: 'That password is wrong.',
+    locked: 'Too many wrong tries. Wait 15 minutes and try again.',
+    unauthorized: `Couldn't confirm this device is signed in as ${me}.`,
+    invalid: "Something's missing. Check the name and try again.",
+    unavailable: "Couldn't reach the server. Try again in a moment.",
+  };
+  const input = "h-11 px-3 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500";
+  const primary = "h-12 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
+
+  return (
+    <main className="flex-1 p-3 max-w-md w-full mx-auto">
+      <button onClick={onBack} className="text-[13px] font-semibold text-red-700 hover:text-red-900 mb-3">‹ My account</button>
+      <h1 className="text-[22px] font-bold" style={{ fontFamily: '"Georgia", serif' }}>Combine a name into {me}</h1>
+      {done ? (
+        <div className="mt-3 flex flex-col gap-3">
+          <div role="status" className="px-3 py-3 rounded-lg bg-green-50 border border-green-200 text-[13.5px] text-green-900 leading-relaxed">
+            Done. Everything {cleanName(done)} played is now under <strong>{me}</strong>, and the name {cleanName(done)} is retired.
+          </div>
+          <button onClick={onBack} className={primary}>Back to my account</button>
+        </div>
+      ) : (
+        <>
+          <p className="text-[12.5px] text-stone-600 leading-relaxed mt-1 mb-3">
+            Its puzzles and groups move to {me} and the old name is retired. You need that name's password or sync code,
+            so nobody can take someone else's times.
+          </p>
+          <div className="bg-white rounded-lg shadow-sm p-3.5 flex flex-col gap-2.5 mb-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="cmb-name" className="text-[12.5px] font-semibold text-stone-700">Name to combine</label>
+              <input id="cmb-name" type="text" maxLength={20} autoCapitalize="off" spellCheck={false} value={other}
+                onChange={(e) => { setOther(e.target.value); setPreview(null); setStatus(null); }} className={input} />
+            </div>
+            <div role="group" aria-label="How to prove it's yours" className="grid grid-cols-2 gap-1.5">
+              {[['password', 'Its password'], ['code', 'Its sync code']].map(([k, l]) => (
+                <button key={k} aria-pressed={kind === k} onClick={() => { setKind(k); setProof(''); setPreview(null); setStatus(null); }}
+                  className={`h-9 rounded-full text-[12px] font-semibold border
+                    ${kind === k ? 'bg-stone-800 border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-700'}`}>{l}</button>
+              ))}
+            </div>
+            {kind === 'password'
+              ? <PwInput id="cmb-pw" label={`${o || 'Its'} password`} value={proof}
+                         onChange={(v) => { setProof(v); setPreview(null); setStatus(null); }} onEnter={check} />
+              : (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="cmb-code" className="text-[12.5px] font-semibold text-stone-700">Sync code</label>
+                  <input id="cmb-code" type="text" autoCapitalize="off" spellCheck={false} value={proof}
+                    onChange={(e) => { setProof(e.target.value); setPreview(null); setStatus(null); }}
+                    className={input} style={{ fontFamily: '"Menlo", monospace', fontSize: 13 }} />
+                  <span className="text-[11px] text-stone-500">On the device that played as {o || 'that name'}: tap the name at the top, then Show next to the sync code.</span>
+                </div>
+              )}
+            {status && <p className="text-[12.5px] text-red-700">{msgs[status] || msgs.unavailable}</p>}
+            {!preview && (
+              <button onClick={check} disabled={busy || !o || !proof.trim()}
+                className="h-11 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-[14px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
+                {busy ? 'Checking…' : 'Check'}</button>
+            )}
+            {preview && (
+              <div className="flex gap-2.5 items-center p-2.5 rounded-lg bg-green-50 border border-green-200">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#166534" strokeWidth="2.4" strokeLinecap="round"
+                     strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                <span className="text-[12.5px] text-green-900 leading-snug">
+                  <strong>{cleanName(preview.other)}</strong> · {preview.puzzles} puzzle{preview.puzzles === 1 ? '' : 's'}
+                  {preview.last ? ` · last played ${formatShortDate(preview.last)}` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+          {preview && (
+            <>
+              <div className="p-3 rounded-lg bg-stone-100 text-[12.5px] text-stone-700 leading-relaxed mb-3">
+                <strong>{preview.puzzles} puzzle{preview.puzzles === 1 ? '' : 's'} move to {me}.</strong>
+                {preview.overlap > 0 && <> On {preview.overlap} day{preview.overlap === 1 ? '' : 's'} both names finished the same puzzle: the earlier finish counts, so combining can't improve a time.</>}
+                {preview.archive > 0 && <> {preview.archive} archive replay{preview.archive === 1 ? '' : 's'} come too.</>}
+                {preview.groups?.length > 0 && <> {me} joins {preview.groups.join(', ')}.</>}
+              </div>
+              <button onClick={commit} disabled={busy} className={`${primary} w-full`}>
+                {busy ? 'Combining…' : `Combine ${cleanName(preview.other)} into ${me}`}</button>
+              <p className="text-[11.5px] text-stone-500 text-center mt-2">This can't be undone.</p>
+            </>
+          )}
+        </>
+      )}
+    </main>
+  );
+}
+
 function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
   const [username, setUsername] = useState(name);
   const [password, setPassword] = useState('');
@@ -5482,6 +6213,8 @@ export default function App() {
     return () => { cancelled = true; };
   }, [name]);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [statsView, setStatsView] = useState('me');        // Stats tab: 'me' | 'everyone'
+  const [accountFrom, setAccountFrom] = useState('game');  // where My account's Back goes
   const [groupView, setGroupView] = useState(null);       // {id, justCreated}
 
   useEffect(() => {
@@ -5859,7 +6592,8 @@ export default function App() {
   };
 
   // Tab navigation
-  const activeTab = view === 'archives' ? 'archives'
+  const activeTab = (view === 'account' || view === 'switch') ? null
+                  : view === 'archives' ? 'archives'
                   : view === 'leaderboard' ? 'leaderboard'
                   : view === 'stats' ? 'stats'
                   : view === 'survivor' ? 'survivor'
@@ -5886,6 +6620,24 @@ export default function App() {
     } else if (tab === 'survivor') {
       setView('survivor');
     }
+  };
+
+  const openAccount = () => {
+    if (view !== 'account') setAccountFrom(view === 'rename' || view === 'switch' ? 'game' : view);
+    setView('account');
+  };
+  const leaveAccount = () => {
+    setView(accountFrom === 'group' && !groupView ? 'leaderboard' : accountFrom);
+  };
+  // After signing out or deleting: back to the name screen with a clean slate.
+  const resetToNameScreen = () => {
+    setNameState(null);
+    setMyResults({});
+    setCurrentResult(null);
+    setHasAccount(null);
+    setPlayingDate(null);
+    setPracticeMode(false);
+    setView('firstname');
   };
 
   // Derived
@@ -5927,6 +6679,19 @@ export default function App() {
     );
   }
 
+  if (view === 'switch') {
+    return (
+      <>
+        <SharedSvgDefs />
+        <PreviewModeBanner />
+        <NameEntry initialMode="signin"
+                   onSubmit={handleNameSubmit}
+                   onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
+                   onCancel={() => setView('account')} />
+      </>
+    );
+  }
+
   if (view === 'rename') {
     return (
       <>
@@ -5950,7 +6715,7 @@ export default function App() {
          style={{ fontFamily: '"Inter", system-ui, sans-serif' }}>
       <SharedSvgDefs />
       <PreviewModeBanner />
-      <Header dateKey={headerDate} name={name} onRename={() => setView('rename')}
+      <Header dateKey={headerDate} name={name} onRename={openAccount}
               onCreateAccount={hasAccount === false ? () => {
                 if (view === 'game' && !currentResult) setUserPaused(true);
                 setAccountSheet(true);
@@ -6052,10 +6817,44 @@ export default function App() {
         />
       )}
 
+      {view === 'account' && (
+        <AccountContent
+          name={name}
+          hasAccount={hasAccount}
+          puzzles={Object.keys(myResults || {}).length}
+          since={Object.keys(myResults || {}).sort()[0] || null}
+          groups={groups}
+          onBack={leaveAccount}
+          onOpenStats={() => { setStatsView('me'); setView('stats'); }}
+          onOpenGroup={(id) => { setGroupView({ id, justCreated: false }); setView('group'); }}
+          onOpenJoin={() => setSheet({ mode: 'join', code: null })}
+          onCreateAccount={() => setAccountSheet(true)}
+          onChangeName={() => setView('rename')}
+          onSwitch={() => setView('switch')}
+          onRenamed={async (n) => {
+            moveLocalResults(name, n);
+            await Storage.setName(n);
+            setNameState(n);
+          }}
+          onSignedOut={resetToNameScreen}
+          onDeleted={resetToNameScreen}
+          onCombined={async (other) => {
+            moveLocalResults(other, name);
+            const results = await Storage.loadMyResults(name);
+            setMyResults(results);
+            refreshGroups(name);
+          }}
+        />
+      )}
+
       {view === 'stats' && (
         <StatsContent
           currentName={name}
+          todayKey={todayKey}
           onOpenScoring={openScoring}
+          view={statsView}
+          onViewChange={setStatsView}
+          onOpenArchive={() => setView('archives')}
         />
       )}
 
@@ -6090,7 +6889,7 @@ export default function App() {
           onPlayerClick={openPlayerStats}
           onRefresh={refreshLeaderboard}
           refreshing={refreshing}
-          onRename={() => setView('rename')}
+          onRename={openAccount}
           onOpenScoring={openScoring}
           groups={groups}
           scope={scope}
@@ -6115,7 +6914,7 @@ export default function App() {
           onToggle={toggle}
           onPause={() => setUserPaused(true)}
           onResume={() => setUserPaused(false)}
-          onRename={() => setView('rename')}
+          onRename={openAccount}
           onOpenScoring={openScoring}
         />
       )}
