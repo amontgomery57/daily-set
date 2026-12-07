@@ -4180,9 +4180,10 @@ function PlayerStatsContent({ player, todayKey, currentName, onBack, onOpenScori
       const label = bestIdx === myPace.length - 1 ? 'last-set hunt' : `${ordinal(bestIdx + 1)}-set find`;
       const mine = myPace[bestIdx].median.toFixed(1);
       const field = fieldPace[bestIdx].median.toFixed(1);
+      const who = cleanName(player);
       paceTakeaway = bestGap > 0
-        ? <>Your <b>{label}</b> costs you the most — {mine}s vs field {field}s.</>
-        : <>Your <b>{label}</b> is where you gain the most ground — {mine}s vs field {field}s.</>;
+        ? <>{who}'s <b>{label}</b> is the slowest part compared with the field — {mine}s vs field {field}s.</>
+        : <>{who}'s <b>{label}</b> is where they gain the most ground — {mine}s vs field {field}s.</>;
     }
   }
 
@@ -4244,12 +4245,13 @@ function PlayerStatsContent({ player, todayKey, currentName, onBack, onOpenScori
       {paceReady && (
         <div className="bg-white rounded-md shadow-sm p-3 mb-3">
           <div className="text-[10px] text-stone-500 uppercase tracking-wider font-semibold mb-1.5">
-            Where your time goes
+            Where the time goes
             <span className="normal-case font-normal text-stone-400"> · {mySplits.length} timed solves</span>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-2">
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-red-600 inline-block" /> You
+            <span className="flex items-center gap-1 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-sm bg-red-600 inline-block flex-shrink-0" />
+              <span className="truncate">{cleanName(player)}</span>
             </span>
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-sm bg-stone-300 inline-block" /> Field median
