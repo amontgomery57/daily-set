@@ -1401,13 +1401,14 @@ function GroupIcon({ size = 14 }) {
 // code so it can be copied to another phone.
 // joining: preview of a group the player arrived to join via /j/CODE
 // ({name, owner, size}), or null.
-// mode: 'create' (new player: username + password — the default),
+// mode: 'device' (new player: just a name, remembered by this device — the
+//                 default; an account can be added after the first puzzle),
+//       'create' (username + password),
 //       'signin' (returning player on a new device: username + password, or
 //                 a sync code for names made before accounts existed),
-//       'device' (no account: name only, remembered by this device),
 //       'rename' (existing player changing name; shows their sync code).
 function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecret, joining }) {
-  const [mode, setMode] = useState(initialMode || (initial ? 'rename' : (onCreate ? 'create' : 'device')));
+  const [mode, setMode] = useState(initialMode || (initial ? 'rename' : 'device'));
   const [input, setInput] = useState(initial || '');
   const [syncCode, setSyncCode] = useState('');
   const [showSync, setShowSync] = useState(false);
@@ -1460,7 +1461,7 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
 
   const heading = mode === 'create' ? 'Create your account'
     : mode === 'signin' ? 'Sign in'
-    : mode === 'device' ? 'Just play on this device'
+    : mode === 'device' ? "What's your name?"
     : 'Change your name';
   const buttonLabel = busy ? 'Checking…'
     : mode === 'create' ? (joining ? 'Create account and join' : 'Create account and play')
@@ -1516,7 +1517,7 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
                        ? 'border-red-400 focus:ring-red-500'
                        : 'border-stone-300 focus:ring-red-500'}`}
         />
-        {(mode === 'create' || joining) && mode !== 'signin' && (
+        {(mode === 'create' || mode === 'device' || joining) && mode !== 'signin' && (
           <p className="mt-1.5 text-[11.5px] text-stone-500 leading-snug">
             It shows on the leaderboard. Use a first name or nickname, not your full name.
           </p>
@@ -1637,7 +1638,7 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
         )}
         {mode === 'signin' && (
           <div className="mt-4 flex flex-col items-center gap-2 text-sm text-stone-600">
-            <p>New here?{' '}<button type="button" onClick={() => switchMode('create')} className={linkBtn}>Create an account</button></p>
+            <p>New here?{' '}<button type="button" onClick={() => switchMode('device')} className={linkBtn}>Just enter your name</button></p>
             {!showSync ? (
               <button type="button" onClick={() => { setShowSync(true); setStatus(null); }} className="text-xs text-stone-500 hover:text-stone-800 underline underline-offset-2">
                 No password? Use a sync code instead
@@ -1651,8 +1652,7 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
         )}
         {mode === 'device' && onCreate && (
           <div className="mt-4 flex flex-col items-center gap-1 text-sm text-stone-600">
-            <p className="text-xs text-stone-500 text-center">Without an account, only this device remembers you.</p>
-            <button type="button" onClick={() => switchMode('create')} className={linkBtn}>Create an account instead</button>
+            <p>Already have an account?{' '}<button type="button" onClick={() => switchMode('signin')} className={linkBtn}>Sign in</button></p>
           </div>
         )}
 
@@ -2018,7 +2018,8 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
                             msUntilTomorrow, puzzle, myResults, onPlayToday, onPlayerClick,
                             nextUnplayedDate, onPlayDate,
                             onRefresh, refreshing, onRename, onOpenScoring,
-                            groups = [], scope = 'all', onScopeChange, onOpenLeaderboard }) {
+                            groups = [], scope = 'all', onScopeChange, onOpenLeaderboard,
+                            onCreateAccount }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   // Group scope narrows the same day's results to that group's members.
   const group = groups.find((g) => g.id === scope) || null;
@@ -2081,6 +2082,18 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
             </div>
           )}
         </div>
+
+        {!practice && onCreateAccount && (
+          <div className="mb-4 p-3 rounded-lg bg-stone-50 border border-stone-200 text-center">
+            <p className="text-[13px] text-stone-600 leading-snug">
+              Want to play as <strong>{cleanName(name)}</strong> on other phones or computers?
+            </p>
+            <button onClick={onCreateAccount}
+              className="mt-2 px-4 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded-md text-sm font-medium">
+              Create an account
+            </button>
+          </div>
+        )}
 
         {!practice && (
         <div className="border-t border-stone-200 pt-4 mb-4">
@@ -6895,6 +6908,7 @@ export default function App() {
           scope={scope}
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => handleTabChange('leaderboard')}
+          onCreateAccount={hasAccount === false ? () => setAccountSheet(true) : undefined}
         />
       )}
 
