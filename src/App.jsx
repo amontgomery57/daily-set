@@ -2265,8 +2265,45 @@ function ArchivesContent({ myResults, todayKey, currentName,
   const changeMonth = (delta) => {
     const [y, m] = viewMonth.split('-').map(Number);
     const next = new Date(Date.UTC(y, m - 1 + delta, 1));
-    const newMonth = utcDateKey(next).substring(0, 7);
+    goToMonth(utcDateKey(next).substring(0, 7));
+  };
+
+  // Month picker (tap the month name): jump straight to any month instead of
+  // stepping one at a time. Shows how many puzzles you solved in each month.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerYear, setPickerYear] = useState(Number(viewMonth.slice(0, 4)));
+  const pickerRef = useRef(null);
+  const solvedByMonth = useMemo(() => {
+    const c = {};
+    for (const d of Object.keys(myResults)) c[d.slice(0, 7)] = (c[d.slice(0, 7)] || 0) + 1;
+    return c;
+  }, [myResults]);
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onDown = (e) => { if (pickerRef.current && !pickerRef.current.contains(e.target)) setPickerOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setPickerOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown); window.removeEventListener('keydown', onKey); };
+  }, [pickerOpen]);
+  const todayYear = Number(todayMonth.slice(0, 4));
+
+  // Swipe the calendar left/right on touch screens to change month.
+  const swipeRef = useRef(null);
+  const onTouchStart = (e) => { const t = e.touches[0]; swipeRef.current = { x: t.clientX, y: t.clientY }; };
+  const onTouchEnd = (e) => {
+    const s0 = swipeRef.current; swipeRef.current = null;
+    if (!s0) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - s0.x, dy = t.clientY - s0.y;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx > 0) changeMonth(-1); else if (canGoForward) changeMonth(1);
+  };
+
+  const goToMonth = (newMonth) => {
+    if (newMonth > todayMonth) return;
     setViewMonth(newMonth);
+    setPickerOpen(false);
     // Auto-select a useful day in the new month so the detail strip stays
     // populated: today for the current month, otherwise the last day of that
     // month (so any solved-day medals are visible right away).
@@ -2344,10 +2381,61 @@ function ArchivesContent({ myResults, todayKey, currentName,
                      transition-colors text-lg leading-none">
           ‹
         </button>
-        <span className="text-base font-semibold text-stone-800"
-              style={{ fontFamily: '"Georgia", serif' }}>
-          {monthLabel}
-        </span>
+        <div className="relative" ref={pickerRef}>
+          <button onClick={() => { setPickerYear(Number(viewMonth.slice(0, 4))); setPickerOpen((o) => !o); }}
+            aria-haspopup="dialog" aria-expanded={pickerOpen}
+            className="flex items-center gap-1.5 px-3 h-9 rounded-md border border-stone-300 bg-white
+                       text-base font-semibold text-stone-800 hover:bg-stone-50"
+            style={{ fontFamily: '"Georgia", serif' }}>
+            {monthLabel}
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                 className={`text-stone-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`}>
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
+          {pickerOpen && (
+            <div role="dialog" aria-label="Choose a month"
+                 className="absolute left-1/2 -translate-x-1/2 top-11 z-30 w-72 bg-white rounded-lg shadow-lg border border-stone-200 p-3">
+              <div className="flex items-center justify-between mb-2">
+                <button onClick={() => setPickerYear((y) => y - 1)} aria-label="Previous year"
+                  className="w-8 h-8 rounded-md text-stone-600 hover:bg-stone-100 text-lg leading-none">‹</button>
+                <span className="font-semibold text-stone-800" style={{ fontFamily: '"Georgia", serif' }}>{pickerYear}</span>
+                <button onClick={() => setPickerYear((y) => y + 1)} disabled={pickerYear >= todayYear} aria-label="Next year"
+                  className="w-8 h-8 rounded-md text-stone-600 hover:bg-stone-100 text-lg leading-none disabled:opacity-30">›</button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {Array.from({ length: 12 }, (_, i) => {
+                  const key = `${pickerYear}-${String(i + 1).padStart(2, '0')}`;
+                  const future = key > todayMonth;
+                  const n = solvedByMonth[key] || 0;
+                  const days = new Date(Date.UTC(pickerYear, i + 1, 0)).getUTCDate();
+                  const active = key === viewMonth;
+                  return (
+                    <button key={key} disabled={future} onClick={() => goToMonth(key)}
+                      aria-label={`${key}${n ? `, ${n} solved` : ''}`}
+                      className={`rounded-md py-1.5 text-sm flex flex-col items-center leading-tight
+                        ${active ? 'bg-stone-800 text-white' : 'hover:bg-stone-100 text-stone-800'}
+                        ${key === todayMonth && !active ? 'ring-1 ring-red-700' : ''}
+                        disabled:opacity-30 disabled:hover:bg-transparent`}>
+                      <span className="font-medium">
+                        {new Date(Date.UTC(2000, i, 1)).toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' })}
+                      </span>
+                      <span className={`text-[10.5px] tabular-nums ${n ? (active ? 'text-red-200' : 'text-red-700') : (active ? 'text-stone-300' : 'text-stone-400')}`}>
+                        {future ? '\u00a0' : n ? `${n}/${days}` : '–'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {viewMonth !== todayMonth && (
+                <button onClick={() => goToMonth(todayMonth)}
+                  className="w-full mt-2 text-xs text-red-700 font-medium hover:text-red-900">
+                  Back to this month
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <button onClick={() => changeMonth(1)}
           disabled={!canGoForward}
           aria-label="Next month"
@@ -2370,7 +2458,7 @@ function ArchivesContent({ myResults, todayKey, currentName,
       </div>
 
       {/* Calendar grid */}
-      <div className="grid grid-cols-7 gap-1.5 px-1">
+      <div className="grid grid-cols-7 gap-1.5 px-1" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         {monthCells.map((cell, idx) => {
           if (!cell) return <div key={`empty-${idx}`} className="aspect-square" />;
           const { day, dateKey } = cell;
