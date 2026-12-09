@@ -1883,36 +1883,36 @@ function PauseOverlay({ foundCount, targetCount, onResume }) {
   );
 }
 
-// ===== "Ready to play?" (replaces cards until the player presses Start) =====
-// The cards stay hidden so nobody can study the board before the clock runs.
+// ===== "Ready to play?" (brand-new players only, over the blurred board) =====
+// The cards stay blurred so nobody can study the board before the clock runs.
 function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onHowTo, onRename }) {
   return (
-    <div className="bg-white rounded-lg border-2 border-stone-200 shadow-sm
-                    flex flex-col items-center justify-center text-center py-12 px-6"
-         style={{ minHeight: '380px' }}>
-      <h2 className="text-2xl font-bold text-stone-800 mb-2" style={{ fontFamily: '"Georgia", serif' }}>
+    <div role="dialog" aria-modal="true" aria-labelledby="ready-title"
+         className="bg-white rounded-xl border border-stone-200 shadow-xl w-full max-w-sm
+                    flex flex-col items-center text-center py-6 px-5">
+      <h2 id="ready-title" className="text-2xl font-bold text-stone-800 mb-1.5" style={{ fontFamily: '"Georgia", serif' }}>
         Ready to play?
       </h2>
       <p className="text-sm text-stone-600 mb-1">
         {practice ? `Practice replay of ${formatShortDate(activeDate)}`
           : isPlayingToday ? "Today's puzzle" : `Puzzle from ${formatShortDate(activeDate)}`}
       </p>
-      <p className="text-sm text-stone-500 mb-6 max-w-xs">
-        Find all 6 SETs in the 12 cards. The clock starts when you press Start.
+      <p className="text-sm text-stone-500 mb-4 max-w-xs">
+        Find all 6 SETs in the 12 cards. The clock starts when you press Go.
       </p>
       <button onClick={onStart} autoFocus
         className="px-10 py-3 bg-red-700 hover:bg-red-800 text-white rounded-md font-semibold
                    transition-colors shadow-sm text-lg">
-        Start
+        Go
       </button>
-      <p className="text-sm text-stone-600 mt-5">
+      <p className="text-sm text-stone-600 mt-4">
         New to SET?{' '}
         <button onClick={onHowTo} className="text-red-700 font-medium underline underline-offset-2 hover:text-red-900">
           How to play
         </button>
       </p>
       {!practice && (
-        <p className="text-xs text-stone-500 mt-4">
+        <p className="text-xs text-stone-500 mt-3">
           Playing as <strong className="text-stone-700">{cleanName(name)}</strong>
           {' · '}
           <button onClick={onRename} className="underline underline-offset-2 hover:text-stone-700">change name</button>
@@ -1982,8 +1982,18 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
       <main className="flex-1 flex flex-col lg:flex-row gap-4 p-3 max-w-6xl w-full mx-auto">
         <section className="flex-1">
           {needsStart ? (
-            <ReadyOverlay name={name} isPlayingToday={isPlayingToday} practice={practice}
-                          activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} onRename={onRename} />
+            <div className="relative" style={{ minHeight: 340 }}>
+              <div aria-hidden="true" inert="" className="pointer-events-none select-none"
+                   style={{ filter: 'blur(22px)', opacity: 0.6 }}>
+                <div className="grid grid-cols-4 gap-2 sm:gap-3">
+                  {puzzle.cards.map((card, i) => <GameCard key={i} card={card} disabled />)}
+                </div>
+              </div>
+              <div className="absolute inset-0 flex items-center justify-center p-2">
+                <ReadyOverlay name={name} isPlayingToday={isPlayingToday} practice={practice}
+                              activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} onRename={onRename} />
+              </div>
+            </div>
           ) : userPaused ? (
             <PauseOverlay
               foundCount={foundSets.length}
@@ -2014,7 +2024,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
           )}
         </section>
 
-        {!needsStart && <aside className="lg:w-72 lg:flex-shrink-0">
+        <aside className="lg:w-72 lg:flex-shrink-0">
           <div className="text-center text-sm italic text-stone-600 mb-2"
                style={{ fontFamily: '"Georgia", serif' }}>
             <span className="font-semibold">SETs</span> Found{' '}
@@ -2031,7 +2041,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
               )}
             </div>
           </div>
-        </aside>}
+        </aside>
       </main>
     </>
   );
@@ -5018,7 +5028,7 @@ function HowToContent({ onBack, onPlay }) {
 
       <h3 className={h3} style={{ fontFamily: '"Georgia", serif' }}>Playing the daily puzzle</h3>
       <ul className="text-stone-700 space-y-1.5 list-disc pl-5">
-        <li>Press <strong>Start</strong> and the clock begins. It stays hidden until you finish.</li>
+        <li>The clock starts when the puzzle opens. It stays hidden until you finish.</li>
         <li>Tap three cards to pick a SET. A wrong pick flashes "Not a SET"; keep going.</li>
         <li>SETs you find appear in the "SETs Found" box. Find all 6 to finish.</li>
         <li>You can pause any time. The clock stops while paused.</li>
@@ -6580,6 +6590,7 @@ export default function App() {
         await Storage.setName(auto);
         Storage.ensureSecret();
         setAutoPendingName(auto);
+        setShowReady(true);
         setNameState(auto);
         setLoadingName(false);
         setView('game');
@@ -6631,7 +6642,6 @@ export default function App() {
       return;
     }
     lastActiveDateRef.current = stateKey;
-    setReadyKey(null);
 
     let cancelled = false;
 
@@ -6696,12 +6706,12 @@ export default function App() {
     return claimRef.current;
   };
 
-  // === "Ready to play?" gate: the clock and cards wait for Start ===
-  const [readyKey, setReadyKey] = useState(null);
-  const playKey = `${practiceMode ? 'p' : 'd'}|${activeDate}`;
-  const needsStart = view === 'game' && !currentResult && readyKey !== playKey;
+  // === "Ready to play?" layer: brand-new players only, before their first
+  // puzzle (the clock waits for Go). Existing players never see it.
+  const [showReady, setShowReady] = useState(() => !!autoPendingName());
+  const needsStart = showReady && view === 'game' && !currentResult;
   const startPuzzle = () => {
-    setReadyKey(playKey);
+    setShowReady(false);
     setUserPaused(false);
     ensureClaimed();
   };
@@ -6740,7 +6750,7 @@ export default function App() {
   // === Timer pause/resume control ===
   useEffect(() => {
     if (loadingName || !name) return;
-    const shouldRun = view === 'game' && !currentResult && isVisible && !userPaused && readyKey === playKey;
+    const shouldRun = view === 'game' && !currentResult && isVisible && !userPaused && !needsStart;
     if (shouldRun) {
       if (startTimeRef.current === null) {
         // Count a puzzle as started the first time its clock runs this visit.
@@ -6759,7 +6769,7 @@ export default function App() {
       }
       setRunning(false);
     }
-  }, [view, currentResult, isVisible, userPaused, loadingName, name, readyKey, playKey]);
+  }, [view, currentResult, isVisible, userPaused, loadingName, name, needsStart]);
 
   // === Game timer ticks ===
   useEffect(() => {
@@ -6933,6 +6943,7 @@ export default function App() {
 
   const finishSignIn = async (n, res) => {
     setAutoPendingName(null);
+    setShowReady(false);
     await Storage.setName(n);
     // Arrived from a group link: join now, before the name effect fires, so
     // the first board they see already includes the group.
