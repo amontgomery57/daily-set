@@ -1,3 +1,8 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Holiday ornament under the active tab (shown until Jan 1, see HOLIDAY in App.jsx). */
+@keyframes holiday-sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+.holiday-ornament { transform-origin: 50% 0; animation: holiday-sway 4.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .holiday-ornament { animation: none; } }

@@ -32,6 +32,27 @@ function cleanName(raw) {
   return raw;
 }
 
+// ===== Automatic names for new players =====
+// New visitors start playing at once under a friendly made-up name, kept by
+// this browser (with its private secret) and shown on the leaderboard. They
+// can change it or add a password any time. The name is only registered on
+// the server when they press Start, so visitors who leave register nothing.
+const AUTO_ADJ = ['Swift', 'Clever', 'Sunny', 'Brave', 'Quiet', 'Lucky', 'Bright', 'Happy', 'Calm', 'Bold',
+  'Quick', 'Jolly', 'Witty', 'Merry', 'Keen', 'Cozy', 'Zippy', 'Gentle', 'Mighty', 'Snowy'];
+const AUTO_ANIMAL = ['Otter', 'Fox', 'Panda', 'Koala', 'Falcon', 'Badger', 'Dolphin', 'Owl', 'Lynx', 'Tiger',
+  'Rabbit', 'Penguin', 'Beaver', 'Heron', 'Turtle', 'Moose', 'Robin', 'Seal', 'Puffin', 'Gecko'];
+const AUTO_PENDING_KEY = 'daily-set:auto-name-pending';
+function makeAutoName() {
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  return `${pick(AUTO_ADJ)} ${pick(AUTO_ANIMAL)} ${10 + Math.floor(Math.random() * 90)}`;
+}
+function autoPendingName() {
+  try { return localStorage.getItem(AUTO_PENDING_KEY); } catch { return null; }
+}
+function setAutoPendingName(n) {
+  try { if (n) localStorage.setItem(AUTO_PENDING_KEY, n); else localStorage.removeItem(AUTO_PENDING_KEY); } catch { /* ignore */ }
+}
+
 // ===== Deck / set logic =====
 function generateDeck() {
   const deck = [];
@@ -1302,6 +1323,41 @@ function PreviewModeBanner() {
 }
 
 // ===== Header (brand bar) =====
+// ===== Holiday touches (Dec 2026): Santa hat on the S of SET, snowflakes by
+// the date, an ornament under the active tab. They switch off by themselves
+// at midnight on Jan 1, 2027 in the player's own time zone.
+const HOLIDAY = new Date() < new Date(2027, 0, 1);
+function SantaHat() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 40 34"
+      style={{ position: 'absolute', left: '-0.2em', top: '-0.58em', width: '0.95em', height: '0.8em',
+               transform: 'rotate(-16deg)', pointerEvents: 'none' }}>
+      <path d="M5 24C8 11 17 3 27 4c6 1 9 5 10 10l-4 1c-2-3-4-4-6-3 1 4 3 8 5 12Z" fill="#7f1d1d" />
+      <circle cx="35" cy="16" r="4.5" fill="#ffffff" />
+      <rect x="2" y="21" width="32" height="9" rx="4.5" fill="#ffffff" />
+    </svg>
+  );
+}
+function Snowflake() {
+  return (
+    <svg aria-hidden="true" width="9" height="9" viewBox="0 0 20 20" className="inline-block align-[-1px] mx-1.5 opacity-90">
+      <g stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><path d="M10 2v16M3 6l14 8M3 14l14-8" /></g>
+    </svg>
+  );
+}
+function Ornament() {
+  return (
+    <svg aria-hidden="true" width="10" height="19" viewBox="0 0 16 30"
+      className="holiday-ornament absolute left-1/2 top-full -ml-[5px] z-10 pointer-events-none">
+      <path d="M8 0v11" stroke="#a8a29e" strokeWidth="1" />
+      <rect x="5.5" y="10" width="5" height="4" rx="1" fill="#eab308" />
+      <circle cx="8" cy="21" r="7" fill="#dc2626" />
+      <path d="M2 19.5h12" stroke="#facc15" strokeWidth="1.3" />
+      <ellipse cx="5.4" cy="18" rx="1.6" ry="1.1" fill="#fecaca" />
+    </svg>
+  );
+}
+
 function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
   return (
     <header className="bg-red-700 text-white shadow-md">
@@ -1309,10 +1365,14 @@ function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
         <div className="text-center">
           <h1 className="text-base sm:text-lg font-semibold tracking-wide leading-tight"
               style={{ fontFamily: '"Georgia", serif' }}>
-            The Daily <span className="italic">SET</span> Puzzle
+            The Daily <span className="italic">{HOLIDAY
+              ? <><span className="relative inline-block">S<SantaHat /></span>ET</>
+              : 'SET'}</span> Puzzle
           </h1>
           {dateKey && (
-            <p className="text-[11px] text-red-100 mt-0.5">{formatLongDate(dateKey)}</p>
+            <p className="text-[11px] text-red-100 mt-0.5">
+              {HOLIDAY && <Snowflake />}{formatLongDate(dateKey)}{HOLIDAY && <Snowflake />}
+            </p>
           )}
         </div>
         {name && onGroups && (
@@ -1376,7 +1436,9 @@ function TabBar({ activeTab, onChange }) {
                            : 'text-stone-500 hover:text-stone-800'}`}>
               {t.label}
               {isActive && (
-                <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-red-700" />
+                <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-red-700">
+                  {HOLIDAY && <Ornament />}
+                </span>
               )}
             </button>
           );
@@ -1821,13 +1883,54 @@ function PauseOverlay({ foundCount, targetCount, onResume }) {
   );
 }
 
+// ===== "Ready to play?" (replaces cards until the player presses Start) =====
+// The cards stay hidden so nobody can study the board before the clock runs.
+function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onHowTo, onRename }) {
+  return (
+    <div className="bg-white rounded-lg border-2 border-stone-200 shadow-sm
+                    flex flex-col items-center justify-center text-center py-12 px-6"
+         style={{ minHeight: '380px' }}>
+      <h2 className="text-2xl font-bold text-stone-800 mb-2" style={{ fontFamily: '"Georgia", serif' }}>
+        Ready to play?
+      </h2>
+      <p className="text-sm text-stone-600 mb-1">
+        {practice ? `Practice replay of ${formatShortDate(activeDate)}`
+          : isPlayingToday ? "Today's puzzle" : `Puzzle from ${formatShortDate(activeDate)}`}
+      </p>
+      <p className="text-sm text-stone-500 mb-6 max-w-xs">
+        Find all 6 SETs in the 12 cards. The clock starts when you press Start.
+      </p>
+      <button onClick={onStart} autoFocus
+        className="px-10 py-3 bg-red-700 hover:bg-red-800 text-white rounded-md font-semibold
+                   transition-colors shadow-sm text-lg">
+        Start
+      </button>
+      <p className="text-sm text-stone-600 mt-5">
+        New to SET?{' '}
+        <button onClick={onHowTo} className="text-red-700 font-medium underline underline-offset-2 hover:text-red-900">
+          How to play
+        </button>
+      </p>
+      {!practice && (
+        <p className="text-xs text-stone-500 mt-4">
+          Playing as <strong className="text-stone-700">{cleanName(name)}</strong>
+          {' · '}
+          <button onClick={onRename} className="underline underline-offset-2 hover:text-stone-700">change name</button>
+          <span className="block mt-0.5">Your name and time show on the leaderboard.</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ===== Game content (active timer + cards/overlay + sidebar) =====
 // The timer runs the whole time but is hidden during play — the player only
 // sees their final time on the completion screen. This reduces clock anxiety
 // and keeps the focus on the puzzle itself.
 function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        userPaused, name, isPlayingToday, practice, activeDate,
-                       onToggle, onPause, onResume, onRename, onOpenScoring }) {
+                       onToggle, onPause, onResume, onRename, onOpenScoring,
+                       needsStart, onStart, onHowTo }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   return (
     <>
@@ -1838,7 +1941,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
         </div>
       )}
       <div className="text-center pt-3 pb-1">
-        {!userPaused && (
+        {!userPaused && !needsStart && (
           <div className="flex items-center justify-center">
             <button onClick={onPause}
               className="px-3 py-1.5 text-stone-600 hover:text-stone-900 hover:bg-stone-200
@@ -1878,7 +1981,10 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
 
       <main className="flex-1 flex flex-col lg:flex-row gap-4 p-3 max-w-6xl w-full mx-auto">
         <section className="flex-1">
-          {userPaused ? (
+          {needsStart ? (
+            <ReadyOverlay name={name} isPlayingToday={isPlayingToday} practice={practice}
+                          activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} onRename={onRename} />
+          ) : userPaused ? (
             <PauseOverlay
               foundCount={foundSets.length}
               targetCount={targetSets}
@@ -1908,7 +2014,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
           )}
         </section>
 
-        <aside className="lg:w-72 lg:flex-shrink-0">
+        {!needsStart && <aside className="lg:w-72 lg:flex-shrink-0">
           <div className="text-center text-sm italic text-stone-600 mb-2"
                style={{ fontFamily: '"Georgia", serif' }}>
             <span className="font-semibold">SETs</span> Found{' '}
@@ -1925,7 +2031,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
               )}
             </div>
           </div>
-        </aside>
+        </aside>}
       </main>
     </>
   );
@@ -4839,6 +4945,98 @@ function SurvivorContent({ name, onPlayerClick }) {
 }
 
 // ===== Scoring explanation page =====
+// ===== How to play =====
+const HOWTO_SET = [
+  { color: 'red', shape: 'oval', shading: 'solid', number: 1 },
+  { color: 'green', shape: 'oval', shading: 'solid', number: 2 },
+  { color: 'purple', shape: 'oval', shading: 'solid', number: 3 },
+];
+const HOWTO_SET2 = [
+  { color: 'red', shape: 'diamond', shading: 'open', number: 2 },
+  { color: 'green', shape: 'squiggle', shading: 'striped', number: 2 },
+  { color: 'purple', shape: 'oval', shading: 'solid', number: 2 },
+];
+const HOWTO_NOT = [
+  { color: 'red', shape: 'squiggle', shading: 'striped', number: 1 },
+  { color: 'red', shape: 'diamond', shading: 'striped', number: 2 },
+  { color: 'green', shape: 'oval', shading: 'striped', number: 3 },
+];
+function HowToRow({ cards, ok, lines }) {
+  return (
+    <div className={`rounded-lg border p-3 mb-3 ${ok ? 'border-emerald-300 bg-emerald-50/60' : 'border-red-200 bg-red-50/60'}`}>
+      <div className="grid grid-cols-3 gap-2 max-w-sm mb-2.5">
+        {cards.map((c, i) => <MiniCard key={i} card={c} />)}
+      </div>
+      <p className={`text-sm font-semibold mb-1 ${ok ? 'text-emerald-800' : 'text-red-800'}`}>{ok ? 'This is a SET' : 'Not a SET'}</p>
+      <ul className="text-sm text-stone-700 space-y-0.5">
+        {lines.map((l, i) => <li key={i}>{l}</li>)}
+      </ul>
+    </div>
+  );
+}
+function HowToContent({ onBack, onPlay }) {
+  const h3 = 'font-semibold text-stone-800 text-lg mb-1.5 mt-6';
+  return (
+    <main className="flex-1 p-3 max-w-2xl w-full mx-auto">
+      <button onClick={onBack}
+        className="text-sm text-red-700 hover:text-red-900 font-medium mb-3 inline-flex items-center gap-1">
+        ← Back
+      </button>
+      <h2 className="text-2xl font-bold text-stone-800 mb-2" style={{ fontFamily: '"Georgia", serif' }}>
+        How to play
+      </h2>
+      <p className="text-stone-700 leading-relaxed">
+        Every day there's one new puzzle, the same for everyone: 12 cards with exactly
+        6 SETs hidden in them. Find all 6 as fast as you can.
+      </p>
+
+      <h3 className={h3} style={{ fontFamily: '"Georgia", serif' }}>Every card has four features</h3>
+      <ul className="text-stone-700 space-y-1">
+        <li><strong>Number:</strong> one, two or three shapes</li>
+        <li><strong>Shape:</strong> oval, diamond or squiggle</li>
+        <li><strong>Color:</strong> red, green or purple</li>
+        <li><strong>Shading:</strong> solid, striped or empty</li>
+      </ul>
+
+      <h3 className={h3} style={{ fontFamily: '"Georgia", serif' }}>What makes a SET</h3>
+      <p className="text-stone-700 leading-relaxed mb-3">
+        A SET is <strong>3 cards</strong> where each feature is either <strong>all the same</strong> or
+        <strong> all different</strong> across the three cards.
+      </p>
+      <HowToRow cards={HOWTO_SET} ok lines={[
+        'Number: 1, 2, 3 (all different)', 'Shape: all ovals (all the same)',
+        'Color: red, green, purple (all different)', 'Shading: all solid (all the same)']} />
+      <HowToRow cards={HOWTO_SET2} ok lines={[
+        'Number: two on each card (all the same)', 'Shape, color and shading: all different']} />
+      <HowToRow cards={HOWTO_NOT} ok={false} lines={[
+        'Color: red, red, green. Two match and one is different, so it fails.',
+        'Number, shape and shading are fine, but one bad feature is enough.']} />
+      <p className="text-sm text-stone-600 leading-relaxed">
+        <strong>Tip:</strong> if two cards share a feature and the third doesn't, it's not a SET.
+        Any two cards have exactly one card that completes their SET, so pick two and picture the third.
+      </p>
+
+      <h3 className={h3} style={{ fontFamily: '"Georgia", serif' }}>Playing the daily puzzle</h3>
+      <ul className="text-stone-700 space-y-1.5 list-disc pl-5">
+        <li>Press <strong>Start</strong> and the clock begins. It stays hidden until you finish.</li>
+        <li>Tap three cards to pick a SET. A wrong pick flashes "Not a SET"; keep going.</li>
+        <li>SETs you find appear in the "SETs Found" box. Find all 6 to finish.</li>
+        <li>You can pause any time. The clock stops while paused.</li>
+        <li>Your time goes on the leaderboard. Play past days in the <strong>Archive</strong>.</li>
+      </ul>
+
+      {onPlay && (
+        <div className="text-center mt-8 mb-4">
+          <button onClick={onPlay}
+            className="px-8 py-3 bg-red-700 hover:bg-red-800 text-white rounded-md font-semibold transition-colors shadow-sm">
+            Play today's puzzle
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+
 function ScoringContent({ onBack }) {
   const subhead = "text-[11px] uppercase tracking-wider text-stone-500 mb-2 px-1 font-semibold mt-1";
   return (
@@ -6354,7 +6552,7 @@ export default function App() {
     pendingJoinRef.current = null;
     const already = groups.find((g) => g.code === code);
     if (already) { chooseScope(already.id); setView('leaderboard'); }
-    else { setView('leaderboard'); setSheet({ mode: 'join', code }); }
+    else { ensureClaimed().then(() => { setView('leaderboard'); setSheet({ mode: 'join', code }); }); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name, groupsLoaded]);
 
@@ -6377,9 +6575,14 @@ export default function App() {
     (async () => {
       const n = await Storage.getName();
       if (!n) {
-        setNameState(null);
+        // New visitor: straight to the puzzle under a made-up name.
+        const auto = makeAutoName();
+        await Storage.setName(auto);
+        Storage.ensureSecret();
+        setAutoPendingName(auto);
+        setNameState(auto);
         setLoadingName(false);
-        setView('firstname');
+        setView('game');
         return;
       }
       if (!Storage.getSecret()) {
@@ -6420,7 +6623,15 @@ export default function App() {
     // next student must not inherit the previous one's solved puzzle.
     const stateKey = `${name}|${activeDate}`;
     if (lastActiveDateRef.current === stateKey) return;
+    // A made-up name swapped for a free one mid-start is the same player.
+    const ren = autoRenameRef.current;
+    if (ren && name === ren.to && lastActiveDateRef.current === `${ren.from}|${activeDate}`) {
+      autoRenameRef.current = null;
+      lastActiveDateRef.current = stateKey;
+      return;
+    }
     lastActiveDateRef.current = stateKey;
+    setReadyKey(null);
 
     let cancelled = false;
 
@@ -6458,6 +6669,45 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activeDate, name, loadingName, puzzle.cards, practiceMode]);
 
+  // === Registering a made-up name (see makeAutoName) ===
+  // Resolves to the name in use once it is registered (or null if there was
+  // nothing to register). A clash with an existing name picks a new one.
+  const claimRef = useRef(null);
+  const autoRenameRef = useRef(null);
+  const ensureClaimed = () => {
+    const pending = autoPendingName();
+    if (!pending) return Promise.resolve(null);
+    if (claimRef.current) return claimRef.current;
+    claimRef.current = (async () => {
+      let n = pending;
+      for (let i = 0; i < 4; i++) {
+        const res = await Storage.claimName(n, Storage.ensureSecret());
+        if (res === 'claimed' || res === 'ok') { setAutoPendingName(null); return n; }
+        if (res === 'unavailable') return n;  // offline: try again later
+        const from = n;
+        n = makeAutoName();
+        await Storage.setName(n);
+        setAutoPendingName(n);
+        autoRenameRef.current = { from, to: n };  // same player: keep the puzzle going
+        setNameState(n);
+      }
+      return n;
+    })().finally(() => { claimRef.current = null; });
+    return claimRef.current;
+  };
+
+  // === "Ready to play?" gate: the clock and cards wait for Start ===
+  const [readyKey, setReadyKey] = useState(null);
+  const playKey = `${practiceMode ? 'p' : 'd'}|${activeDate}`;
+  const needsStart = view === 'game' && !currentResult && readyKey !== playKey;
+  const startPuzzle = () => {
+    setReadyKey(playKey);
+    setUserPaused(false);
+    ensureClaimed();
+  };
+  const [howToFrom, setHowToFrom] = useState('game');
+  const openHowTo = () => { setHowToFrom(view === 'howto' ? howToFrom : view); setView('howto'); };
+
   // === Anonymous usage counts (see Storage.noteEvent) ===
   const startedNotedRef = useRef(new Set());
   const nameScreenNotedRef = useRef(false);
@@ -6490,7 +6740,7 @@ export default function App() {
   // === Timer pause/resume control ===
   useEffect(() => {
     if (loadingName || !name) return;
-    const shouldRun = view === 'game' && !currentResult && isVisible && !userPaused;
+    const shouldRun = view === 'game' && !currentResult && isVisible && !userPaused && readyKey === playKey;
     if (shouldRun) {
       if (startTimeRef.current === null) {
         // Count a puzzle as started the first time its clock runs this visit.
@@ -6509,7 +6759,7 @@ export default function App() {
       }
       setRunning(false);
     }
-  }, [view, currentResult, isVisible, userPaused, loadingName, name]);
+  }, [view, currentResult, isVisible, userPaused, loadingName, name, readyKey, playKey]);
 
   // === Game timer ticks ===
   useEffect(() => {
@@ -6604,7 +6854,8 @@ export default function App() {
             Storage.savePracticeResult(activeDate, name, finalTime, splits, misses);
           } else {
             (async () => {
-              await Storage.saveResult(activeDate, name, finalTime, splits, misses);
+              const claimed = await ensureClaimed();
+              await Storage.saveResult(activeDate, claimed || name, finalTime, splits, misses);
               setCurrentResult(newResult);
               setMyResults((prev) => ({ ...prev, [activeDate]: newResult }));
               const lb = await Storage.loadLeaderboard(activeDate);
@@ -6681,6 +6932,7 @@ export default function App() {
   };
 
   const finishSignIn = async (n, res) => {
+    setAutoPendingName(null);
     await Storage.setName(n);
     // Arrived from a group link: join now, before the name effect fires, so
     // the first board they see already includes the group.
@@ -6738,6 +6990,7 @@ export default function App() {
                   : view === 'scoring' ? (scoringFrom === 'archives' ? 'archives'
                       : (scoringFrom === 'leaderboard' || scoringFrom === 'playerStats' || scoringFrom === 'stats') ? 'leaderboard'
                       : 'game')
+                  : view === 'howto' ? (howToFrom === 'archives' ? 'archives' : 'game')
                   : playingDate ? 'archives'  // archived puzzle in game view
                   : 'game';
 
@@ -6759,6 +7012,7 @@ export default function App() {
   };
 
   const openAccount = () => {
+    ensureClaimed();
     if (view !== 'account') setAccountFrom(view === 'rename' || view === 'switch' ? 'game' : view);
     setView('account');
   };
@@ -6854,6 +7108,7 @@ export default function App() {
       <Header dateKey={headerDate} name={name} onRename={openAccount}
               onCreateAccount={hasAccount === false ? () => {
                 if (view === 'game' && !currentResult) setUserPaused(true);
+                ensureClaimed();
                 setAccountSheet(true);
               } : undefined}
               onGroups={USE_SUPABASE ? openGroups : undefined} />
@@ -6964,7 +7219,7 @@ export default function App() {
           onOpenStats={() => { setStatsView('me'); setView('stats'); }}
           onOpenGroup={(id) => { setGroupView({ id, justCreated: false }); setView('group'); }}
           onOpenJoin={() => setSheet({ mode: 'join', code: null })}
-          onCreateAccount={() => setAccountSheet(true)}
+          onCreateAccount={() => { ensureClaimed(); setAccountSheet(true); }}
           onChangeName={() => setView('rename')}
           onSwitch={() => setView('switch')}
           onRenamed={async (n) => {
@@ -7031,7 +7286,7 @@ export default function App() {
           scope={scope}
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => handleTabChange('leaderboard')}
-          onCreateAccount={hasAccount === false ? () => setAccountSheet(true) : undefined}
+          onCreateAccount={hasAccount === false ? () => { ensureClaimed(); setAccountSheet(true); } : undefined}
         />
       )}
 
@@ -7053,16 +7308,31 @@ export default function App() {
           onResume={() => setUserPaused(false)}
           onRename={openAccount}
           onOpenScoring={openScoring}
+          needsStart={needsStart}
+          onStart={startPuzzle}
+          onHowTo={openHowTo}
         />
       )}
 
-      {/* Small feedback link at the foot of every page except mid-puzzle. */}
-      {USE_SUPABASE && !(view === 'game' && !currentResult) && (
-        <div className="mt-auto pt-6 pb-5 text-center">
-          <button onClick={() => setFeedbackOpen(true)}
-            className="text-xs text-stone-500 hover:text-stone-700 underline underline-offset-2">
-            Send feedback
-          </button>
+      {view === 'howto' && (
+        <HowToContent onBack={() => setView(howToFrom)}
+          onPlay={() => { setPracticeMode(false); setPlayingDate(null); setView('game'); }} />
+      )}
+
+      {/* Small links at the foot of every page except mid-puzzle. */}
+      {!(view === 'game' && !currentResult && !needsStart) && (
+        <div className="mt-auto pt-6 pb-5 text-center text-xs text-stone-500 flex justify-center gap-4">
+          {view !== 'howto' && (
+            <button onClick={openHowTo} className="hover:text-stone-700 underline underline-offset-2">
+              How to play
+            </button>
+          )}
+          {USE_SUPABASE && (
+            <button onClick={() => setFeedbackOpen(true)}
+              className="hover:text-stone-700 underline underline-offset-2">
+              Send feedback
+            </button>
+          )}
         </div>
       )}
       {feedbackOpen && (
