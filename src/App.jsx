@@ -53,6 +53,32 @@ function setAutoPendingName(n) {
   try { if (n) localStorage.setItem(AUTO_PENDING_KEY, n); else localStorage.removeItem(AUTO_PENDING_KEY); } catch { /* ignore */ }
 }
 
+// ===== Play detail (no personal info) =====
+// Device type, screen size, time zone, language and build, sent with a
+// finished puzzle's tap/pause detail and with unfinished-puzzle records.
+const BUILD_ID = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'dev';
+function deviceInfo() {
+  try {
+    const w = window.innerWidth, h = window.innerHeight;
+    return {
+      device: w < 640 ? 'phone' : w < 1024 ? 'tablet' : 'desktop',
+      touch: !!window.matchMedia?.('(pointer: coarse)').matches,
+      vw: Math.round(w / 10) * 10, vh: Math.round(h / 10) * 10,
+      dpr: Math.round((window.devicePixelRatio || 1) * 10) / 10,
+      tz: -new Date().getTimezoneOffset(),
+      lang: (navigator.language || '').slice(0, 10),
+      build: BUILD_ID,
+    };
+  } catch { return { build: BUILD_ID }; }
+}
+// The referring site's host name only (e.g. classroom.google.com), or 'direct'.
+function referrerHost() {
+  try {
+    const h = document.referrer ? new URL(document.referrer).hostname : '';
+    return !h || h === window.location.hostname ? 'direct' : h.slice(0, 60);
+  } catch { return 'direct'; }
+}
+
 // ===== Deck / set logic =====
 function generateDeck() {
   const deck = [];
@@ -718,6 +744,28 @@ const Storage = {
   noteEvent(event) {
     if (!USE_SUPABASE) return;
     sbRpc('note_event', { p_event: event }).catch(() => {});
+  },
+  // Anonymous tally with a short detail (a referring host, a tab name).
+  noteEventDetail(event, detail) {
+    if (!USE_SUPABASE) return;
+    sbRpc('note_event_detail', { p_event: event, p_detail: String(detail || '') }).catch(() => {});
+  },
+  // Tap, pause and device detail for a result this device just submitted.
+  saveResultMeta(dateKey, name, meta) {
+    if (!USE_SUPABASE || !name) return;
+    sbRpc('submit_result_meta', { p_name: name, p_secret: Storage.ensureSecret(), p_date: dateKey, p_meta: meta }).catch(() => {});
+  },
+  // Anonymous record of a puzzle left unfinished. keepalive lets it go out
+  // while the page is closing.
+  notePlay(play) {
+    if (!USE_SUPABASE) return;
+    try {
+      fetch(`${SUPABASE_URL}/rest/v1/rpc/note_play`, {
+        method: 'POST', keepalive: true,
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p: play }),
+      }).catch(() => {});
+    } catch { /* ignore */ }
   },
 
   // --- My account (Dec 2026) --------------------------------------------
@@ -6485,6 +6533,11 @@ export default function App() {
   const startTimeRef = useRef(null);
   const accumulatedMsRef = useRef(0);
   const splitsRef = useRef([]);   // per-set {t, idx, mask} for the active puzzle
+  const tapsRef = useRef([]);     // [t, card, 1 pick | 0 unpick | 2 restart after a flash]
+  const stopsRef = useRef([]);    // [t, ms stopped, 'p' pause | 'h' tab hidden | 'v' other page]
+  const stopRef = useRef(null);   // the stop in progress {at, t, why}
+  const playRef = useRef({});     // last committed puzzle state, for unfinished-puzzle records
+  const reportedRef = useRef(''); // puzzle already recorded as unfinished
   const missesRef = useRef([]);   // wrong selections {t, idx, type} for the active puzzle
 
   // Timer is running unless the user actively pressed Pause.
@@ -6641,6 +6694,7 @@ export default function App() {
       lastActiveDateRef.current = stateKey;
       return;
     }
+    reportUnfinished('switched');  // the puzzle being left, before its clock resets
     lastActiveDateRef.current = stateKey;
 
     let cancelled = false;
@@ -6656,6 +6710,9 @@ export default function App() {
     accumulatedMsRef.current = 0;
     startTimeRef.current = null;
     splitsRef.current = [];
+    tapsRef.current = [];
+    stopsRef.current = [];
+    stopRef.current = null;
     missesRef.current = [];
 
     // Persist the puzzle cards (idempotent in Supabase; useful for any future
@@ -6716,7 +6773,31 @@ export default function App() {
     ensureClaimed();
   };
   const [howToFrom, setHowToFrom] = useState('game');
-  const openHowTo = () => { setHowToFrom(view === 'howto' ? howToFrom : view); setView('howto'); };
+  const openHowTo = () => { Storage.noteEventDetail('howto_opened', view); setHowToFrom(view === 'howto' ? howToFrom : view); setView('howto'); };
+
+  // === Unfinished puzzles (anonymous; see Storage.notePlay) ===
+  const elapsedSec = () => Math.round((accumulatedMsRef.current +
+    (startTimeRef.current !== null ? Date.now() - startTimeRef.current : 0)) / 10) / 100;
+  function reportUnfinished(reason) {
+    const pl = playRef.current;
+    if (!pl.date || pl.done) return;
+    const elapsed = elapsedSec();
+    if (elapsed <= 0) return;  // never started
+    const key = `${pl.practice ? 'p' : 'd'}|${pl.date}|${pl.name}`;
+    if (reportedRef.current === key) return;
+    reportedRef.current = key;
+    Storage.notePlay({
+      date: pl.date, practice: pl.practice, found: pl.found, elapsed,
+      taps: tapsRef.current.length, wrong: missesRef.current.length, reason,
+      device: deviceInfo().device, build: BUILD_ID,
+    });
+  }
+  useEffect(() => {
+    const onHide = () => reportUnfinished('left');
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // === Anonymous usage counts (see Storage.noteEvent) ===
   const startedNotedRef = useRef(new Set());
@@ -6728,7 +6809,7 @@ export default function App() {
       const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       if (localStorage.getItem(k) !== day) {
         localStorage.setItem(k, day);
-        Storage.noteEvent('daily_device');
+        Storage.noteEventDetail('daily_device', `ref=${referrerHost()};dev=${deviceInfo().device}`);
       }
     } catch { /* storage blocked: skip the per-browser count */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6752,6 +6833,11 @@ export default function App() {
     if (loadingName || !name) return;
     const shouldRun = view === 'game' && !currentResult && isVisible && !userPaused && !needsStart;
     if (shouldRun) {
+      if (stopRef.current) {
+        const st = stopRef.current;
+        stopsRef.current.push([st.t, Date.now() - st.at, st.why]);
+        stopRef.current = null;
+      }
       if (startTimeRef.current === null) {
         // Count a puzzle as started the first time its clock runs this visit.
         const key = `${practiceMode ? 'p' : 'd'}:${activeDate}`;
@@ -6766,6 +6852,10 @@ export default function App() {
       if (startTimeRef.current !== null) {
         accumulatedMsRef.current += Date.now() - startTimeRef.current;
         startTimeRef.current = null;
+        if (!currentResult) {
+          stopRef.current = { at: Date.now(), t: Math.round(accumulatedMsRef.current / 10) / 100,
+                              why: userPaused ? 'p' : !isVisible ? 'h' : 'v' };
+        }
       }
       setRunning(false);
     }
@@ -6865,7 +6955,9 @@ export default function App() {
           } else {
             (async () => {
               const claimed = await ensureClaimed();
+              const meta = { v: 1, taps: tapsRef.current, stops: stopsRef.current, ...deviceInfo() };
               await Storage.saveResult(activeDate, claimed || name, finalTime, splits, misses);
+              Storage.saveResultMeta(activeDate, claimed || name, meta);
               setCurrentResult(newResult);
               setMyResults((prev) => ({ ...prev, [activeDate]: newResult }));
               const lb = await Storage.loadLeaderboard(activeDate);
@@ -6885,6 +6977,7 @@ export default function App() {
   // === Handlers ===
   const toggle = (idx) => {
     if (!running) return;
+    tapsRef.current.push([elapsedSec(), idx, flash ? 2 : selected.includes(idx) ? 0 : 1]);
     if (flash) {
       if (flashTimer.current) clearTimeout(flashTimer.current);
       flashTimer.current = null;
@@ -7006,6 +7099,7 @@ export default function App() {
                   : 'game';
 
   const handleTabChange = (tab) => {
+    Storage.noteEventDetail('tab_view', tab);
     if (tab === 'game') {
       setPracticeMode(false);
       setPlayingDate(null);
@@ -7040,6 +7134,13 @@ export default function App() {
     setPracticeMode(false);
     setView('firstname');
   };
+
+  // Last committed puzzle state for unfinished-puzzle records (runs after the
+  // puzzle-reset effect, so that effect still sees the puzzle being left).
+  useEffect(() => {
+    playRef.current = { date: activeDate, practice: practiceMode, name,
+                        found: foundSets.length, done: !!currentResult || foundSets.length >= targetSets };
+  });
 
   // Derived
   const msUntilTomorrow = msUntilNextUtcMidnight();
@@ -7116,13 +7217,15 @@ export default function App() {
          style={{ fontFamily: '"Inter", system-ui, sans-serif' }}>
       <SharedSvgDefs />
       <PreviewModeBanner />
-      <Header dateKey={headerDate} name={name} onRename={openAccount}
+      <Header dateKey={headerDate} name={name}
+              onRename={() => { Storage.noteEventDetail('ui_click', 'header_account'); openAccount(); }}
               onCreateAccount={hasAccount === false ? () => {
+                Storage.noteEventDetail('ui_click', 'header_create_account');
                 if (view === 'game' && !currentResult) setUserPaused(true);
                 ensureClaimed();
                 setAccountSheet(true);
               } : undefined}
-              onGroups={USE_SUPABASE ? openGroups : undefined} />
+              onGroups={USE_SUPABASE ? () => { Storage.noteEventDetail('ui_click', 'header_groups'); openGroups(); } : undefined} />
       <TabBar activeTab={activeTab} onChange={handleTabChange} />
 
       {view === 'archives' && (
@@ -7140,6 +7243,7 @@ export default function App() {
           onPractice={(date) => {
             // Replay an already-solved puzzle without it counting.
             setPracticeMode(true);
+            Storage.noteEventDetail('practice_started', '');
             setCurrentResult(null);
             if (date === todayKey) setPlayingDate(null);
             else setPlayingDate(date);
@@ -7162,7 +7266,7 @@ export default function App() {
           groups={groups}
           scope={scope}
           onScopeChange={chooseScope}
-          onOpenJoin={USE_SUPABASE ? () => setSheet({ mode: 'join', code: null }) : undefined}
+          onOpenJoin={USE_SUPABASE ? () => { Storage.noteEventDetail('ui_click', 'leaderboard_groups'); setSheet({ mode: 'join', code: null }); } : undefined}
           onOpenGroup={(id) => { setGroupView({ id, justCreated: false }); setView('group'); }}
         />
       )}
@@ -7229,8 +7333,8 @@ export default function App() {
           onBack={leaveAccount}
           onOpenStats={() => { setStatsView('me'); setView('stats'); }}
           onOpenGroup={(id) => { setGroupView({ id, justCreated: false }); setView('group'); }}
-          onOpenJoin={() => setSheet({ mode: 'join', code: null })}
-          onCreateAccount={() => { ensureClaimed(); setAccountSheet(true); }}
+          onOpenJoin={() => { Storage.noteEventDetail('ui_click', 'account_groups'); setSheet({ mode: 'join', code: null }); }}
+          onCreateAccount={() => { Storage.noteEventDetail('ui_click', 'account_create_account'); ensureClaimed(); setAccountSheet(true); }}
           onChangeName={() => setView('rename')}
           onSwitch={() => setView('switch')}
           onRenamed={async (n) => {
@@ -7297,7 +7401,7 @@ export default function App() {
           scope={scope}
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => handleTabChange('leaderboard')}
-          onCreateAccount={hasAccount === false ? () => { ensureClaimed(); setAccountSheet(true); } : undefined}
+          onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
         />
       )}
 
@@ -7339,7 +7443,7 @@ export default function App() {
             </button>
           )}
           {USE_SUPABASE && (
-            <button onClick={() => setFeedbackOpen(true)}
+            <button onClick={() => { Storage.noteEventDetail('feedback_opened', view); setFeedbackOpen(true); }}
               className="hover:text-stone-700 underline underline-offset-2">
               Send feedback
             </button>
