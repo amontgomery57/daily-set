@@ -690,7 +690,10 @@ const Storage = {
       return typeof r === 'string' ? r : 'unavailable';
     } catch { return 'unavailable'; }
   },
-  // Anonymous tally of sign-in paths (no names), e.g. 'sync_code_used'.
+  // Anonymous tallies (no names, no ids): sign-in paths such as
+  // 'sync_code_used', plus daily usage counts: 'site_open' (every load),
+  // 'daily_device' (first load of the day in this browser), 'name_screen_shown'
+  // and 'puzzle_started'. Only the event word and its time are stored.
   noteEvent(event) {
     if (!USE_SUPABASE) return;
     sbRpc('note_event', { p_event: event }).catch(() => {});
@@ -6455,6 +6458,28 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activeDate, name, loadingName, puzzle.cards, practiceMode]);
 
+  // === Anonymous usage counts (see Storage.noteEvent) ===
+  const startedNotedRef = useRef(new Set());
+  const nameScreenNotedRef = useRef(false);
+  useEffect(() => {
+    Storage.noteEvent('site_open');
+    try {
+      const k = 'daily-set:last-open-day';
+      const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      if (localStorage.getItem(k) !== day) {
+        localStorage.setItem(k, day);
+        Storage.noteEvent('daily_device');
+      }
+    } catch { /* storage blocked: skip the per-browser count */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (view === 'firstname' && !nameScreenNotedRef.current) {
+      nameScreenNotedRef.current = true;
+      Storage.noteEvent('name_screen_shown');
+    }
+  }, [view]);
+
   // === Visibility tracking ===
   useEffect(() => {
     const handler = () => setIsVisible(!document.hidden);
@@ -6467,7 +6492,15 @@ export default function App() {
     if (loadingName || !name) return;
     const shouldRun = view === 'game' && !currentResult && isVisible && !userPaused;
     if (shouldRun) {
-      if (startTimeRef.current === null) startTimeRef.current = Date.now();
+      if (startTimeRef.current === null) {
+        // Count a puzzle as started the first time its clock runs this visit.
+        const key = `${practiceMode ? 'p' : 'd'}:${activeDate}`;
+        if (accumulatedMsRef.current === 0 && !startedNotedRef.current.has(key)) {
+          startedNotedRef.current.add(key);
+          Storage.noteEvent('puzzle_started');
+        }
+        startTimeRef.current = Date.now();
+      }
       setRunning(true);
     } else {
       if (startTimeRef.current !== null) {
