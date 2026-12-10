@@ -1439,7 +1439,7 @@ function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
               <span className="text-[9px] uppercase tracking-wider text-red-200 font-semibold">
                 playing as
               </span>
-              <span className="text-[12px] font-semibold text-white max-w-[110px] truncate
+              <span className="text-[12px] font-semibold text-white max-w-[82px] sm:max-w-[150px] truncate
                                group-hover:underline underline-offset-2">
                 {cleanName(name)} ›
               </span>
@@ -1933,7 +1933,7 @@ function PauseOverlay({ foundCount, targetCount, onResume }) {
 
 // ===== "Ready to play?" (brand-new players only, over the blurred board) =====
 // The cards stay blurred so nobody can study the board before the clock runs.
-function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onHowTo, onRename }) {
+function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onHowTo, onRename, onSignIn }) {
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="ready-title"
          className="bg-white rounded-xl border border-stone-200 shadow-xl w-full max-w-sm
@@ -1967,6 +1967,12 @@ function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onH
           <span className="block mt-0.5">Your name and time show on the leaderboard.</span>
         </p>
       )}
+      {!practice && onSignIn && (
+        <p className="mt-3 text-[12.5px] italic text-stone-500 leading-snug">
+          Played before on another device?{' '}
+          <button onClick={onSignIn} className="italic text-stone-600 underline underline-offset-2 hover:text-stone-800">Bring your old name back</button>
+        </p>
+      )}
     </div>
   );
 }
@@ -1978,7 +1984,7 @@ function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onH
 function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        userPaused, name, isPlayingToday, practice, activeDate,
                        onToggle, onPause, onResume, onRename, onOpenScoring,
-                       needsStart, onStart, onHowTo }) {
+                       needsStart, onStart, onHowTo, onSignIn }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   return (
     <>
@@ -2039,7 +2045,8 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
               </div>
               <div className="absolute inset-0 flex items-center justify-center p-2">
                 <ReadyOverlay name={name} isPlayingToday={isPlayingToday} practice={practice}
-                              activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} onRename={onRename} />
+                              activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} onRename={onRename}
+                              onSignIn={onSignIn} />
               </div>
             </div>
           ) : userPaused ? (
@@ -2186,7 +2193,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
                             nextUnplayedDate, onPlayDate,
                             onRefresh, refreshing, onRename, onOpenScoring,
                             groups = [], scope = 'all', onScopeChange, onOpenLeaderboard,
-                            onCreateAccount }) {
+                            onCreateAccount, onMerge }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   // Group scope narrows the same day's results to that group's members.
   const group = groups.find((g) => g.id === scope) || null;
@@ -2259,6 +2266,12 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
               className="mt-2 px-4 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded-md text-sm font-medium">
               Create an account
             </button>
+            {onMerge && (
+              <p className="mt-2 text-[12.5px] italic text-stone-500 leading-snug">
+              Played under more than one name?{' '}
+              <button onClick={onMerge} className="italic text-stone-600 underline underline-offset-2 hover:text-stone-800">Merge them</button>
+            </p>
+            )}
           </div>
         )}
 
@@ -6197,7 +6210,7 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
 
       <div className={section}>
         <h2 className={shead}>OTHER NAMES</h2>
-        {linkRow(`Combine another name into ${cleanName(name)}`,
+        {linkRow(`Merge another name into ${cleanName(name)}`,
           'Played under a different name before? Bring those puzzles here.', () => open('combine'))}
         {!hasAccount && linkRow('Play under a different name', 'Starts fresh under a new name on this device', onChangeName)}
         {linkRow('Sign in to a different account', 'Someone else on this device, or you under another name', onSwitch)}
@@ -6271,7 +6284,7 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
 // Combine another name into this one. Proof of ownership is that name's
 // password, or its sync code if it has no password, so nobody can take
 // someone else's times. On days both names played, the earlier finish counts.
-function CombineNames({ name, onBack, onCombined }) {
+function CombineNames({ name, onBack, onCombined, backLabel = 'My account' }) {
   const [other, setOther] = useState('');
   const [kind, setKind] = useState('code');
   const [proof, setProof] = useState('');
@@ -6313,14 +6326,14 @@ function CombineNames({ name, onBack, onCombined }) {
 
   return (
     <main className="flex-1 p-3 max-w-md w-full mx-auto">
-      <button onClick={onBack} className="text-[13px] font-semibold text-red-700 hover:text-red-900 mb-3">‹ My account</button>
-      <h1 className="text-[22px] font-bold" style={{ fontFamily: '"Georgia", serif' }}>Combine a name into {me}</h1>
+      <button onClick={onBack} className="text-[13px] font-semibold text-red-700 hover:text-red-900 mb-3">‹ {backLabel}</button>
+      <h1 className="text-[22px] font-bold" style={{ fontFamily: '"Georgia", serif' }}>Merge a name into {me}</h1>
       {done ? (
         <div className="mt-3 flex flex-col gap-3">
           <div role="status" className="px-3 py-3 rounded-lg bg-green-50 border border-green-200 text-[13.5px] text-green-900 leading-relaxed">
             Done. Everything {cleanName(done)} played is now under <strong>{me}</strong>, and the name {cleanName(done)} is retired.
           </div>
-          <button onClick={onBack} className={primary}>Back to my account</button>
+          <button onClick={onBack} className={primary}>{backLabel === 'My account' ? 'Back to my account' : 'Done'}</button>
         </div>
       ) : (
         <>
@@ -6330,7 +6343,7 @@ function CombineNames({ name, onBack, onCombined }) {
           </p>
           <div className="bg-white rounded-lg shadow-sm p-3.5 flex flex-col gap-2.5 mb-3">
             <div className="flex flex-col gap-1">
-              <label htmlFor="cmb-name" className="text-[12.5px] font-semibold text-stone-700">Name to combine</label>
+              <label htmlFor="cmb-name" className="text-[12.5px] font-semibold text-stone-700">Name to merge</label>
               <input id="cmb-name" type="text" maxLength={20} autoCapitalize="off" spellCheck={false} value={other}
                 onChange={(e) => { setOther(e.target.value); setPreview(null); setStatus(null); }} className={input} />
             </div>
@@ -6374,12 +6387,12 @@ function CombineNames({ name, onBack, onCombined }) {
             <>
               <div className="p-3 rounded-lg bg-stone-100 text-[12.5px] text-stone-700 leading-relaxed mb-3">
                 <strong>{preview.puzzles} puzzle{preview.puzzles === 1 ? '' : 's'} move to {me}.</strong>
-                {preview.overlap > 0 && <> On {preview.overlap} day{preview.overlap === 1 ? '' : 's'} both names finished the same puzzle: the earlier finish counts, so combining can't improve a time.</>}
+                {preview.overlap > 0 && <> On {preview.overlap} day{preview.overlap === 1 ? '' : 's'} both names finished the same puzzle: the earlier finish counts, so merging can't improve a time.</>}
                 {preview.archive > 0 && <> {preview.archive} archive replay{preview.archive === 1 ? '' : 's'} come too.</>}
                 {preview.groups?.length > 0 && <> {me} joins {preview.groups.join(', ')}.</>}
               </div>
               <button onClick={commit} disabled={busy} className={`${primary} w-full`}>
-                {busy ? 'Combining…' : `Combine ${cleanName(preview.other)} into ${me}`}</button>
+                {busy ? 'Merging…' : `Merge ${cleanName(preview.other)} into ${me}`}</button>
               <p className="text-[11.5px] text-stone-500 text-center mt-2">This can't be undone.</p>
             </>
           )}
@@ -6389,7 +6402,7 @@ function CombineNames({ name, onBack, onCombined }) {
   );
 }
 
-function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
+function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onMerge }) {
   const [username, setUsername] = useState(name);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -6496,6 +6509,12 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
               className="h-12 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
               {busy ? 'Creating…' : 'Create account'}
             </button>
+            {onMerge && (
+              <p className="text-[12.5px] italic text-stone-500 text-center leading-snug">
+                Have puzzles under another name too?{' '}
+                <button onClick={onMerge} className="italic text-stone-600 underline underline-offset-2 hover:text-stone-800">Merge them into {cleanName(name)}</button>
+              </p>
+            )}
             <p className="text-[11.5px] text-stone-500 text-center">Your sync code keeps working too.</p>
           </>
         )}
@@ -6773,6 +6792,27 @@ export default function App() {
     ensureClaimed();
   };
   const [howToFrom, setHowToFrom] = useState('game');
+  const [mergeFrom, setMergeFrom] = useState('game');
+  const [switchFrom, setSwitchFrom] = useState('account');
+  const openMerge = (where) => {
+    Storage.noteEventDetail('ui_click', `merge_${where}`);
+    ensureClaimed();
+    setAccountSheet(false);
+    if (view === 'game' && !currentResult) setUserPaused(true);
+    setMergeFrom(view === 'merge' ? mergeFrom : view);
+    setView('merge');
+  };
+  const openSignInFromReady = () => {
+    Storage.noteEventDetail('ui_click', 'ready_sign_in');
+    setSwitchFrom('game');
+    setView('switch');
+  };
+  const handleCombined = async (other) => {
+    moveLocalResults(other, name);
+    const results = await Storage.loadMyResults(name);
+    setMyResults(results);
+    refreshGroups(name);
+  };
   const openHowTo = () => { Storage.noteEventDetail('howto_opened', view); setHowToFrom(view === 'howto' ? howToFrom : view); setView('howto'); };
 
   // === Unfinished puzzles (anonymous; see Storage.notePlay) ===
@@ -7095,6 +7135,7 @@ export default function App() {
                       : (scoringFrom === 'leaderboard' || scoringFrom === 'playerStats' || scoringFrom === 'stats') ? 'leaderboard'
                       : 'game')
                   : view === 'howto' ? (howToFrom === 'archives' ? 'archives' : 'game')
+                  : view === 'merge' ? null
                   : playingDate ? 'archives'  // archived puzzle in game view
                   : 'game';
 
@@ -7189,7 +7230,7 @@ export default function App() {
         <NameEntry initialMode="signin"
                    onSubmit={handleNameSubmit}
                    onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
-                   onCancel={() => setView('account')} />
+                   onCancel={() => { setView(switchFrom); setSwitchFrom('account'); }} />
       </>
     );
   }
@@ -7296,6 +7337,7 @@ export default function App() {
           puzzles={Object.keys(myResults || {}).length}
           groupsCount={groups.length}
           onClose={() => setAccountSheet(false)}
+          onMerge={() => openMerge('create_sheet')}
           onDone={async (finalName, renamed) => {
             if (renamed) {
               await Storage.setName(finalName);
@@ -7344,12 +7386,7 @@ export default function App() {
           }}
           onSignedOut={resetToNameScreen}
           onDeleted={resetToNameScreen}
-          onCombined={async (other) => {
-            moveLocalResults(other, name);
-            const results = await Storage.loadMyResults(name);
-            setMyResults(results);
-            refreshGroups(name);
-          }}
+          onCombined={handleCombined}
         />
       )}
 
@@ -7402,6 +7439,7 @@ export default function App() {
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => handleTabChange('leaderboard')}
           onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
+          onMerge={hasAccount === false ? () => openMerge('finish') : undefined}
         />
       )}
 
@@ -7426,7 +7464,12 @@ export default function App() {
           needsStart={needsStart}
           onStart={startPuzzle}
           onHowTo={openHowTo}
+          onSignIn={USE_SUPABASE ? openSignInFromReady : undefined}
         />
+      )}
+
+      {view === 'merge' && (
+        <CombineNames name={name} backLabel="Back" onBack={() => setView(mergeFrom)} onCombined={handleCombined} />
       )}
 
       {view === 'howto' && (
