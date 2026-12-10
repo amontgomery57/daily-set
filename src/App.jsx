@@ -826,6 +826,21 @@ const Storage = {
   signOutLocal() {
     try { localStorage.removeItem(LS_NAME); } catch { /* ignore */ }
   },
+  // Splits for one of the player's own results, for the share text's pace
+  // bar. The local copy has them right after a solve; on a later visit the
+  // cached result is time-only, so fall back to the results row.
+  async getMySplits(dateKey, playerName) {
+    const local = lsGetResult(playerName, dateKey);
+    if (local && Array.isArray(local.splits) && local.splits.length) return local.splits;
+    if (!USE_SUPABASE || !playerName) return null;
+    try {
+      const rows = await sbFetch(
+        `/results?date=eq.${encodeURIComponent(dateKey)}&name=eq.${encodeURIComponent(playerName)}&select=splits&limit=1`
+      );
+      const sp = rows && rows.length ? rows[0].splits : null;
+      return Array.isArray(sp) && sp.length ? sp : null;
+    } catch { return null; }
+  },
   async getMyResult(dateKey, playerName) {
     if (USE_SUPABASE && playerName) {
       try {
@@ -2187,6 +2202,60 @@ function PersonalHistoryCard({ myResults, thisTime, thisDateKey }) {
   );
 }
 
+// ===== Share result =====
+// The sendable text, Wordle-style: date, time, and one square per set
+// coloured by how long that find took. No name, rank, streak or difficulty,
+// and nothing that gives away the cards.
+const SHARE_FAST_S = 15;   // under this: green
+const SHARE_MID_S = 25;    // under this: yellow; otherwise red
+function buildShareText(dateKey, time, splits) {
+  const lines = [`Daily SET \u00b7 ${formatShortDate(dateKey)}`, `\u23f1 ${formatMmSs(time)}`];
+  if (splits && splits.length) {
+    lines.push(splitsToGaps(splits).map((g) =>
+      g < SHARE_FAST_S ? '\u{1F7E9}' : g < SHARE_MID_S ? '\u{1F7E8}' : '\u{1F7E5}').join(''));
+  }
+  lines.push('dailyset.net');
+  return lines.join('\n');
+}
+
+// Phone: the share sheet (Messages, WhatsApp...). Otherwise: copy the text.
+function ShareResultButton({ dateKey, time, name }) {
+  const [splits, setSplits] = useState(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    Storage.getMySplits(dateKey, name).then((sp) => { if (!cancelled) setSplits(sp); });
+    return () => { cancelled = true; };
+  }, [dateKey, name, time]);
+  const share = async () => {
+    const text = buildShareText(dateKey, time, splits);
+    Storage.noteEventDetail('ui_click', 'share_result');
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try { await navigator.share({ text }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { /* clipboard blocked */ }
+  };
+  return (
+    <button onClick={share}
+      className="mt-4 w-full h-12 inline-flex items-center justify-center gap-2
+                 bg-red-700 hover:bg-red-800 text-white rounded-md
+                 text-base font-semibold transition-colors">
+      {!copied && (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+        </svg>
+      )}
+      {copied ? 'Copied to clipboard \u2713' : 'Share'}
+    </button>
+  );
+}
+
 // ===== Completed content =====
 function CompletedContent({ result, leaderboard, name, isPlayingToday, practice, dateKey,
                             msUntilTomorrow, puzzle, myResults, onPlayToday, onPlayerClick,
@@ -2255,6 +2324,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
               )}
             </div>
           )}
+          {!practice && <ShareResultButton dateKey={dateKey} time={result.time} name={name} />}
         </div>
 
         {!practice && onCreateAccount && (
