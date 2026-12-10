@@ -2219,7 +2219,7 @@ function buildShareText(dateKey, time, splits) {
 }
 
 // Phone: the share sheet (Messages, WhatsApp...). Otherwise: copy the text.
-function ShareResultButton({ dateKey, time, name }) {
+function ShareResultButton({ dateKey, time, name, isToday }) {
   const [splits, setSplits] = useState(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -2229,16 +2229,22 @@ function ShareResultButton({ dateKey, time, name }) {
   }, [dateKey, name, time]);
   const share = async () => {
     const text = buildShareText(dateKey, time, splits);
+    // Two tallies per tap: the tap itself, then how it ended (sent through the
+    // share sheet, sheet dismissed, copied, or clipboard blocked), with the
+    // device class and whether it was today's puzzle. Nothing about the player.
+    const ctx = `dev=${deviceInfo().device};day=${isToday ? 'today' : 'archive'};bar=${splits && splits.length ? 1 : 0}`;
+    const outcome = (how) => Storage.noteEventDetail('ui_click', `share_${how};${ctx}`);
     Storage.noteEventDetail('ui_click', 'share_result');
     if (typeof navigator !== 'undefined' && navigator.share) {
-      try { await navigator.share({ text }); return; }
-      catch (e) { if (e && e.name === 'AbortError') return; }
+      try { await navigator.share({ text }); outcome('sent'); return; }
+      catch (e) { if (e && e.name === 'AbortError') { outcome('cancelled'); return; } }
     }
     try {
       await navigator.clipboard.writeText(text);
+      outcome('copied');
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch { /* clipboard blocked */ }
+    } catch { outcome('blocked'); }
   };
   return (
     <button onClick={share}
@@ -2324,7 +2330,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
               )}
             </div>
           )}
-          {!practice && <ShareResultButton dateKey={dateKey} time={result.time} name={name} />}
+          {!practice && <ShareResultButton dateKey={dateKey} time={result.time} name={name} isToday={isPlayingToday} />}
         </div>
 
         {!practice && onCreateAccount && (
