@@ -805,19 +805,6 @@ const Storage = {
     if (r === 'ok') invalidateCachePrefix('');
     return r;
   },
-  // Combine another name into this one. kind: 'password' | 'code'.
-  // commit=false previews: {status:'ok', other, puzzles, overlap, last, archive, groups}
-  // commit=true: {status:'combined', other}. Other statuses: not_found, same,
-  // bad_code, needs_password, no_password, wrong, locked, unauthorized.
-  async combineNames(name, other, proof, kind, commit) {
-    if (!USE_SUPABASE) return { status: 'unavailable' };
-    try {
-      const r = await sbRpc('combine_names', { p_name: name, p_secret: Storage.ensureSecret(), p_other: other,
-        p_proof: proof, p_kind: kind, p_commit: !!commit });
-      if (commit && r?.status === 'combined') invalidateCachePrefix('');
-      return r || { status: 'unavailable' };
-    } catch { return { status: 'unavailable' }; }
-  },
   // Personal stats beyond player_days: set-type speeds, accuracy, standing.
   async loadMyStats(name) {
     if (!USE_SUPABASE || !name) return null;
@@ -1948,7 +1935,7 @@ function PauseOverlay({ foundCount, targetCount, onResume }) {
 
 // ===== "Ready to play?" (brand-new players only, over the blurred board) =====
 // The cards stay blurred so nobody can study the board before the clock runs.
-function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onHowTo, onRename, onSignIn }) {
+function ReadyOverlay({ isPlayingToday, practice, activeDate, onStart, onHowTo }) {
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="ready-title"
          className="bg-white rounded-xl border border-stone-200 shadow-xl w-full max-w-sm
@@ -1974,20 +1961,6 @@ function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onH
           How to play
         </button>
       </p>
-      {!practice && (
-        <p className="text-xs text-stone-500 mt-3">
-          Playing as <strong className="text-stone-700">{cleanName(name)}</strong>
-          {' · '}
-          <button onClick={onRename} className="underline underline-offset-2 hover:text-stone-700">change name</button>
-          <span className="block mt-0.5">Your name and time show on the leaderboard.</span>
-        </p>
-      )}
-      {!practice && onSignIn && (
-        <p className="mt-3 text-[12.5px] italic text-stone-500 leading-snug">
-          Played before on another device?{' '}
-          <button onClick={onSignIn} className="italic text-stone-600 underline underline-offset-2 hover:text-stone-800">Bring your old name back</button>
-        </p>
-      )}
     </div>
   );
 }
@@ -1999,7 +1972,7 @@ function ReadyOverlay({ name, isPlayingToday, practice, activeDate, onStart, onH
 function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        userPaused, name, isPlayingToday, practice, activeDate,
                        onToggle, onPause, onResume, onRename, onOpenScoring,
-                       needsStart, onStart, onHowTo, onSignIn }) {
+                       needsStart, onStart, onHowTo }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   return (
     <>
@@ -2032,6 +2005,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
             </>
           )}
           <span>{foundSets.length} / {targetSets} sets found</span>
+          {!needsStart && (<>
           <span className="text-stone-300">·</span>
           <span>
             playing as{' '}
@@ -2040,6 +2014,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
               {name}
             </button>
           </span>
+          </>)}
         </div>
         {!isPlayingToday && (
           <div className="text-xs text-stone-500 mt-0.5 italic">
@@ -2059,9 +2034,8 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                 </div>
               </div>
               <div className="absolute inset-0 flex items-center justify-center p-2">
-                <ReadyOverlay name={name} isPlayingToday={isPlayingToday} practice={practice}
-                              activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} onRename={onRename}
-                              onSignIn={onSignIn} />
+                <ReadyOverlay isPlayingToday={isPlayingToday} practice={practice}
+                              activeDate={activeDate} onStart={onStart} onHowTo={onHowTo} />
               </div>
             </div>
           ) : userPaused ? (
@@ -2268,7 +2242,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
                             nextUnplayedDate, onPlayDate,
                             onRefresh, refreshing, onRename, onOpenScoring,
                             groups = [], scope = 'all', onScopeChange, onOpenLeaderboard,
-                            onCreateAccount, onMerge }) {
+                            onCreateAccount }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   // Group scope narrows the same day's results to that group's members.
   const group = groups.find((g) => g.id === scope) || null;
@@ -2342,12 +2316,6 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
               className="mt-2 px-4 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded-md text-sm font-medium">
               Create an account
             </button>
-            {onMerge && (
-              <p className="mt-2 text-[12.5px] italic text-stone-500 leading-snug">
-              Played under more than one name?{' '}
-              <button onClick={onMerge} className="italic text-stone-600 underline underline-offset-2 hover:text-stone-800">Merge them</button>
-            </p>
-            )}
           </div>
         )}
 
@@ -6125,9 +6093,9 @@ function PwInput({ id, label, value, onChange, onEnter, autoComplete = 'current-
 // their sign-in here; players without one get the Create account card first.
 function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOpenStats, onOpenGroup,
                           onOpenJoin, onCreateAccount, onChangeName, onSwitch, onRenamed, onSignedOut,
-                          onCombined, onDeleted }) {
+                          onDeleted }) {
   const [info, setInfo] = useState(null);
-  const [panel, setPanel] = useState(null);   // username | password | others | signout | delete | combine
+  const [panel, setPanel] = useState(null);   // username | password | others | signout | delete
   const [f, setF] = useState({});             // form fields for the open panel
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);       // {panel, text, ok}
@@ -6150,11 +6118,6 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
     if (r === 'ok') { setMsg({ panel: null, text: okText, ok: true }); setPanel(null); setF({}); if (after) after(); }
     else setMsg({ panel, text: ACCT_MSG[r] || ACCT_MSG.unavailable });
   };
-
-  if (panel === 'combine') {
-    return <CombineNames name={name} onBack={() => setPanel(null)}
-                         onCombined={(other) => { onCombined(other); loadInfo(); }} />;
-  }
 
   const devices = info?.devices || 1;
   const sinceLbl = since ? new Date(dateKeyToUTC(since)).toLocaleDateString(undefined,
@@ -6286,8 +6249,6 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
 
       <div className={section}>
         <h2 className={shead}>OTHER NAMES</h2>
-        {linkRow(`Merge another name into ${cleanName(name)}`,
-          'Played under a different name before? Bring those puzzles here.', () => open('combine'))}
         {!hasAccount && linkRow('Play under a different name', 'Starts fresh under a new name on this device', onChangeName)}
         {linkRow('Sign in to a different account', 'Someone else on this device, or you under another name', onSwitch)}
         <div className="px-3.5 py-3 flex flex-col gap-1.5">
@@ -6357,128 +6318,7 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
   );
 }
 
-// Combine another name into this one. Proof of ownership is that name's
-// password, or its sync code if it has no password, so nobody can take
-// someone else's times. On days both names played, the earlier finish counts.
-function CombineNames({ name, onBack, onCombined, backLabel = 'My account' }) {
-  const [other, setOther] = useState('');
-  const [kind, setKind] = useState('code');
-  const [proof, setProof] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState(null);
-  const [preview, setPreview] = useState(null);
-  const [done, setDone] = useState(null);
-  const me = cleanName(name);
-  const o = other.trim();
-
-  const check = async () => {
-    setBusy(true); setStatus(null); setPreview(null);
-    const r = await Storage.combineNames(name, o, proof.trim(), kind, false);
-    setBusy(false);
-    if (r.status === 'ok') setPreview(r);
-    else { setStatus(r.status); if (r.status === 'needs_password') setKind('password'); if (r.status === 'no_password') setKind('code'); }
-  };
-  const commit = async () => {
-    setBusy(true); setStatus(null);
-    const r = await Storage.combineNames(name, o, proof.trim(), kind, true);
-    setBusy(false);
-    if (r.status === 'combined') { setDone(r.other); onCombined(r.other); }
-    else { setPreview(null); setStatus(r.status); }
-  };
-  const msgs = {
-    not_found: `No player is called ${o}.`,
-    same: "That's the name you're signed in as.",
-    bad_code: `That sync code doesn't match ${o}.`,
-    needs_password: `${o} has an account, so enter its password instead.`,
-    no_password: `${o} doesn't have a password. Use its sync code instead.`,
-    wrong: 'That password is wrong.',
-    locked: 'Too many wrong tries. Wait 15 minutes and try again.',
-    unauthorized: `Couldn't confirm this device is signed in as ${me}.`,
-    invalid: "Something's missing. Check the name and try again.",
-    unavailable: "Couldn't reach the server. Try again in a moment.",
-  };
-  const input = "h-11 px-3 rounded-md border border-stone-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-red-500";
-  const primary = "h-12 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
-
-  return (
-    <main className="flex-1 p-3 max-w-md w-full mx-auto">
-      <button onClick={onBack} className="text-[13px] font-semibold text-red-700 hover:text-red-900 mb-3">‹ {backLabel}</button>
-      <h1 className="text-[22px] font-bold" style={{ fontFamily: '"Georgia", serif' }}>Merge a name into {me}</h1>
-      {done ? (
-        <div className="mt-3 flex flex-col gap-3">
-          <div role="status" className="px-3 py-3 rounded-lg bg-green-50 border border-green-200 text-[13.5px] text-green-900 leading-relaxed">
-            Done. Everything {cleanName(done)} played is now under <strong>{me}</strong>, and the name {cleanName(done)} is retired.
-          </div>
-          <button onClick={onBack} className={primary}>{backLabel === 'My account' ? 'Back to my account' : 'Done'}</button>
-        </div>
-      ) : (
-        <>
-          <p className="text-[12.5px] text-stone-600 leading-relaxed mt-1 mb-3">
-            Its puzzles and groups move to {me} and the old name is retired. You need that name's password or sync code,
-            so nobody can take someone else's times.
-          </p>
-          <div className="bg-white rounded-lg shadow-sm p-3.5 flex flex-col gap-2.5 mb-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="cmb-name" className="text-[12.5px] font-semibold text-stone-700">Name to merge</label>
-              <input id="cmb-name" type="text" maxLength={20} autoCapitalize="off" spellCheck={false} value={other}
-                onChange={(e) => { setOther(e.target.value); setPreview(null); setStatus(null); }} className={input} />
-            </div>
-            <div role="group" aria-label="How to prove it's yours" className="grid grid-cols-2 gap-1.5">
-              {[['password', 'Its password'], ['code', 'Its sync code']].map(([k, l]) => (
-                <button key={k} aria-pressed={kind === k} onClick={() => { setKind(k); setProof(''); setPreview(null); setStatus(null); }}
-                  className={`h-9 rounded-full text-[12px] font-semibold border
-                    ${kind === k ? 'bg-stone-800 border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-700'}`}>{l}</button>
-              ))}
-            </div>
-            {kind === 'password'
-              ? <PwInput id="cmb-pw" label={`${o || 'Its'} password`} value={proof}
-                         onChange={(v) => { setProof(v); setPreview(null); setStatus(null); }} onEnter={check} />
-              : (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="cmb-code" className="text-[12.5px] font-semibold text-stone-700">Sync code</label>
-                  <input id="cmb-code" type="text" autoCapitalize="off" spellCheck={false} value={proof}
-                    onChange={(e) => { setProof(e.target.value); setPreview(null); setStatus(null); }}
-                    className={input} style={{ fontFamily: '"Menlo", monospace', fontSize: 13 }} />
-                  <span className="text-[11px] text-stone-500">On the device that played as {o || 'that name'}: tap the name at the top, then Show next to the sync code.</span>
-                </div>
-              )}
-            {status && <p className="text-[12.5px] text-red-700">{msgs[status] || msgs.unavailable}</p>}
-            {!preview && (
-              <button onClick={check} disabled={busy || !o || !proof.trim()}
-                className="h-11 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-[14px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
-                {busy ? 'Checking…' : 'Check'}</button>
-            )}
-            {preview && (
-              <div className="flex gap-2.5 items-center p-2.5 rounded-lg bg-green-50 border border-green-200">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#166534" strokeWidth="2.4" strokeLinecap="round"
-                     strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                <span className="text-[12.5px] text-green-900 leading-snug">
-                  <strong>{cleanName(preview.other)}</strong> · {preview.puzzles} puzzle{preview.puzzles === 1 ? '' : 's'}
-                  {preview.last ? ` · last played ${formatShortDate(preview.last)}` : ''}
-                </span>
-              </div>
-            )}
-          </div>
-          {preview && (
-            <>
-              <div className="p-3 rounded-lg bg-stone-100 text-[12.5px] text-stone-700 leading-relaxed mb-3">
-                <strong>{preview.puzzles} puzzle{preview.puzzles === 1 ? '' : 's'} move to {me}.</strong>
-                {preview.overlap > 0 && <> On {preview.overlap} day{preview.overlap === 1 ? '' : 's'} both names finished the same puzzle: the earlier finish counts, so merging can't improve a time.</>}
-                {preview.archive > 0 && <> {preview.archive} archive replay{preview.archive === 1 ? '' : 's'} come too.</>}
-                {preview.groups?.length > 0 && <> {me} joins {preview.groups.join(', ')}.</>}
-              </div>
-              <button onClick={commit} disabled={busy} className={`${primary} w-full`}>
-                {busy ? 'Merging…' : `Merge ${cleanName(preview.other)} into ${me}`}</button>
-              <p className="text-[11.5px] text-stone-500 text-center mt-2">This can't be undone.</p>
-            </>
-          )}
-        </>
-      )}
-    </main>
-  );
-}
-
-function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onMerge }) {
+function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
   const [username, setUsername] = useState(name);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -6585,12 +6425,6 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onMer
               className="h-12 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
               {busy ? 'Creating…' : 'Create account'}
             </button>
-            {onMerge && (
-              <p className="text-[12.5px] italic text-stone-500 text-center leading-snug">
-                Have puzzles under another name too?{' '}
-                <button onClick={onMerge} className="italic text-stone-600 underline underline-offset-2 hover:text-stone-800">Merge them into {cleanName(name)}</button>
-              </p>
-            )}
             <p className="text-[11.5px] text-stone-500 text-center">Your sync code keeps working too.</p>
           </>
         )}
@@ -6868,27 +6702,7 @@ export default function App() {
     ensureClaimed();
   };
   const [howToFrom, setHowToFrom] = useState('game');
-  const [mergeFrom, setMergeFrom] = useState('game');
   const [switchFrom, setSwitchFrom] = useState('account');
-  const openMerge = (where) => {
-    Storage.noteEventDetail('ui_click', `merge_${where}`);
-    ensureClaimed();
-    setAccountSheet(false);
-    if (view === 'game' && !currentResult) setUserPaused(true);
-    setMergeFrom(view === 'merge' ? mergeFrom : view);
-    setView('merge');
-  };
-  const openSignInFromReady = () => {
-    Storage.noteEventDetail('ui_click', 'ready_sign_in');
-    setSwitchFrom('game');
-    setView('switch');
-  };
-  const handleCombined = async (other) => {
-    moveLocalResults(other, name);
-    const results = await Storage.loadMyResults(name);
-    setMyResults(results);
-    refreshGroups(name);
-  };
   const openHowTo = () => { Storage.noteEventDetail('howto_opened', view); setHowToFrom(view === 'howto' ? howToFrom : view); setView('howto'); };
 
   // === Unfinished puzzles (anonymous; see Storage.notePlay) ===
@@ -7211,7 +7025,6 @@ export default function App() {
                       : (scoringFrom === 'leaderboard' || scoringFrom === 'playerStats' || scoringFrom === 'stats') ? 'leaderboard'
                       : 'game')
                   : view === 'howto' ? (howToFrom === 'archives' ? 'archives' : 'game')
-                  : view === 'merge' ? null
                   : playingDate ? 'archives'  // archived puzzle in game view
                   : 'game';
 
@@ -7413,7 +7226,6 @@ export default function App() {
           puzzles={Object.keys(myResults || {}).length}
           groupsCount={groups.length}
           onClose={() => setAccountSheet(false)}
-          onMerge={() => openMerge('create_sheet')}
           onDone={async (finalName, renamed) => {
             if (renamed) {
               await Storage.setName(finalName);
@@ -7462,7 +7274,6 @@ export default function App() {
           }}
           onSignedOut={resetToNameScreen}
           onDeleted={resetToNameScreen}
-          onCombined={handleCombined}
         />
       )}
 
@@ -7515,7 +7326,6 @@ export default function App() {
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => handleTabChange('leaderboard')}
           onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
-          onMerge={hasAccount === false ? () => openMerge('finish') : undefined}
         />
       )}
 
@@ -7540,12 +7350,7 @@ export default function App() {
           needsStart={needsStart}
           onStart={startPuzzle}
           onHowTo={openHowTo}
-          onSignIn={USE_SUPABASE ? openSignInFromReady : undefined}
         />
-      )}
-
-      {view === 'merge' && (
-        <CombineNames name={name} backLabel="Back" onBack={() => setView(mergeFrom)} onCombined={handleCombined} />
       )}
 
       {view === 'howto' && (
