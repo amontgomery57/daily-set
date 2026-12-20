@@ -2184,7 +2184,7 @@ function PersonalHistoryCard({ myResults, thisTime, thisDateKey }) {
 const SHARE_FAST_S = 15;   // under this: fast
 const SHARE_MID_S = 25;    // under this: medium; otherwise slow
 const SHARE_FAST = '\u26A1';       // ⚡
-const SHARE_MID = '\u{1F7E8}';     // 🟨
+const SHARE_MID = '\u{1F3C3}';     // 🏃
 const SHARE_SLOW = '\u{1F422}';    // 🐢
 function buildShareText(dateKey, time, splits) {
   const lines = [`Daily SET \u00b7 ${formatShortDate(dateKey)}`, `\u23f1 ${formatMmSs(time)}`];
