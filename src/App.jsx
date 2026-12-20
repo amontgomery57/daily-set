@@ -2178,15 +2178,19 @@ function PersonalHistoryCard({ myResults, thisTime, thisDateKey }) {
 
 // ===== Share result =====
 // The sendable text, Wordle-style: date, time, and one square per set
-// coloured by how long that find took. No name, rank, streak or difficulty,
-// and nothing that gives away the cards.
-const SHARE_FAST_S = 15;   // under this: green
-const SHARE_MID_S = 25;    // under this: yellow; otherwise red
+// marked by how long that find took. No name, rank, streak or difficulty,
+// and nothing that gives away the cards. Speed symbols, not green/red squares:
+// Wordle-trained readers took a red square to mean a wrong guess.
+const SHARE_FAST_S = 15;   // under this: fast
+const SHARE_MID_S = 25;    // under this: medium; otherwise slow
+const SHARE_FAST = '\u26A1';       // ⚡
+const SHARE_MID = '\u{1F7E8}';     // 🟨
+const SHARE_SLOW = '\u{1F422}';    // 🐢
 function buildShareText(dateKey, time, splits) {
   const lines = [`Daily SET \u00b7 ${formatShortDate(dateKey)}`, `\u23f1 ${formatMmSs(time)}`];
   if (splits && splits.length) {
     lines.push(splitsToGaps(splits).map((g) =>
-      g < SHARE_FAST_S ? '\u{1F7E9}' : g < SHARE_MID_S ? '\u{1F7E8}' : '\u{1F7E5}').join(''));
+      g < SHARE_FAST_S ? SHARE_FAST : g < SHARE_MID_S ? SHARE_MID : SHARE_SLOW).join(''));
   }
   lines.push('dailyset.net');
   return lines.join('\n');
@@ -2221,6 +2225,7 @@ function ShareResultButton({ dateKey, time, name, isToday }) {
     } catch { outcome('blocked'); }
   };
   return (
+    <>
     <button onClick={share}
       className="mt-4 w-full h-12 inline-flex items-center justify-center gap-2
                  bg-red-700 hover:bg-red-800 text-white rounded-md
@@ -2233,6 +2238,15 @@ function ShareResultButton({ dateKey, time, name, isToday }) {
       )}
       {copied ? 'Copied to clipboard \u2713' : 'Share'}
     </button>
+    {splits && splits.length > 0 && (
+      <p className="mt-1.5 text-[11px] text-stone-500 text-center">
+        One symbol per set, by time to find it:{' '}
+        <span className="whitespace-nowrap">{SHARE_FAST} under {SHARE_FAST_S}s</span>{' \u00b7 '}
+        <span className="whitespace-nowrap">{SHARE_MID} under {SHARE_MID_S}s</span>{' \u00b7 '}
+        <span className="whitespace-nowrap">{SHARE_SLOW} {SHARE_MID_S}s+</span>
+      </p>
+    )}
+    </>
   );
 }
 
