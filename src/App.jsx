@@ -2225,7 +2225,6 @@ function ShareResultButton({ dateKey, time, name, isToday }) {
     } catch { outcome('blocked'); }
   };
   return (
-    <>
     <button onClick={share}
       className="mt-4 w-full h-12 inline-flex items-center justify-center gap-2
                  bg-red-700 hover:bg-red-800 text-white rounded-md
@@ -2238,15 +2237,6 @@ function ShareResultButton({ dateKey, time, name, isToday }) {
       )}
       {copied ? 'Copied to clipboard \u2713' : 'Share'}
     </button>
-    {splits && splits.length > 0 && (
-      <p className="mt-1.5 text-[11px] text-stone-500 text-center">
-        One symbol per set, by time to find it:{' '}
-        <span className="whitespace-nowrap">{SHARE_FAST} under {SHARE_FAST_S}s</span>{' \u00b7 '}
-        <span className="whitespace-nowrap">{SHARE_MID} under {SHARE_MID_S}s</span>{' \u00b7 '}
-        <span className="whitespace-nowrap">{SHARE_SLOW} {SHARE_MID_S}s+</span>
-      </p>
-    )}
-    </>
   );
 }
 
