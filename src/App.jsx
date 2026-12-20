@@ -2941,9 +2941,9 @@ const EXAMPLE_SETS = {
     { color: 'green', shape: 'diamond', shading: 'open', number: 3 },
   ],
   3: [
-    { color: 'red', shape: 'oval', shading: 'solid', number: 1 },
+    { color: 'red', shape: 'oval', shading: 'solid', number: 2 },
     { color: 'green', shape: 'diamond', shading: 'striped', number: 2 },
-    { color: 'purple', shape: 'squiggle', shading: 'open', number: 3 },
+    { color: 'purple', shape: 'squiggle', shading: 'open', number: 2 },
   ],
   4: [
     { color: 'red', shape: 'oval', shading: 'solid', number: 1 },
@@ -2952,6 +2952,9 @@ const EXAMPLE_SETS = {
   ],
 };
 
+// Card-spacing card: example board slots (0-11, row-major on the 4x3 grid).
+const SPACING_EXAMPLES = { 1: [1, 4, 5], 2: [0, 2, 6], 3: [0, 3, 10] };
+const SPACING_LABELS = { 1: 'All touching', 2: '1 card apart', 3: '2 cards apart' };
 
 // ===== Stats: Me =====
 // The player's own numbers. Daily results only (archive replays don't count),
@@ -3188,6 +3191,15 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
     });
     const gMax = Math.max(...gradient.map((g) => g.median || 0)) || 1;
 
+    // Card spacing: k = widest gap between the set's cards on the 4x3 board
+    // (1 = all touching incl. diagonals, 2 = one card between, 3 = two between).
+    const spRows = raw.spacing || [];
+    const spacing = [1, 2, 3].map((k) => {
+      const r = spRows.find((x) => x.k === k);
+      return r ? { k, median: r.median, n: r.n, pctFirst: r.pctFirst, pctLast: r.pctLast }
+               : { k, median: null, n: 0, pctFirst: null, pctLast: null };
+    });
+
     const shading = ['solid', 'striped', 'open'].map((k) => ({ k, ...pick(raw.shading, k) }));
     const shMax = Math.max(...shading.map((x) => x.median || 0)) || 1;
 
@@ -3212,7 +3224,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
     const mine = raw.mine || {};
     return {
       totalSolves: raw.totalSolves || 0, totalSets: raw.totalSets || 0, players: raw.players || 0,
-      gradient, gMax, shading, shMax, color, colorSpread,
+      gradient, gMax, spacing, shading, shMax, color, colorSpread,
       wall, wallMax, wallBase, opening, opMax, opCenter, opMaxDev,
       fastestSolve: raw.fastest?.t ?? null, fastestSolveHolder: raw.fastest?.name ?? null,
       fastestOpeningSet: raw.fastestOpen?.t ?? null, fastestOpenHolder: raw.fastestOpen?.name ?? null,
@@ -3256,6 +3268,8 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
   const csub = "text-[11px] text-stone-400 mb-3 leading-snug";
   const myGrad = {};
   for (const g of (me?.gradient || [])) if (g.n >= 5) myGrad[g.nvary] = g.median;
+  const mySpace = {};
+  for (const g of (me?.spacing || [])) if (g.n >= 5) mySpace[g.k] = g.median;
 
   return (
     <main className="flex-1 p-3 max-w-2xl w-full mx-auto">
@@ -3340,6 +3354,44 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
           </div>
         ))}
       </div>
+
+      {/* CARD — card spacing (same scale as set type so the two compare) */}
+      {S.spacing.some((r) => r.median != null) && (
+      <div className={card}>
+        <div className={ctitle}>Find time by card spacing</div>
+        <div className={csub}>Median seconds to find a set, by the gap between its two farthest cards. Diagonal neighbors count as touching.</div>
+        {S.spacing.map((r) => (
+          <div key={r.k} className="flex items-center gap-2.5 py-2 border-t border-stone-100 first:border-t-0">
+            <div className="grid grid-cols-4 gap-0.5 flex-shrink-0" style={{ width: 78 }} aria-hidden="true">
+              {Array.from({ length: 12 }).map((_, i) => (
+                <div key={i} className={`rounded-sm ${SPACING_EXAMPLES[r.k].includes(i) ? 'bg-red-700' : 'bg-white border border-stone-300'}`}
+                     style={{ height: 13 }} />
+              ))}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[11.5px] font-bold text-stone-800">{SPACING_LABELS[r.k]}</div>
+              <div className="flex items-center gap-1.5 mt-1">
+                <div className="relative flex-1 h-2 bg-stone-100 rounded-full">
+                  <div className="h-full rounded-full"
+                       style={{ width: `${Math.min(100, (100 * (r.median || 0)) / S.gMax)}%`,
+                                background: 'linear-gradient(90deg,#e6a8a3,#b91c1c)' }} />
+                  {mySpace[r.k] != null && (
+                    <div className="absolute -top-1 w-[3px] h-4 rounded bg-stone-900" title="You"
+                         style={{ left: `calc(${Math.min(100, (100 * mySpace[r.k]) / S.gMax)}% - 1.5px)` }} />
+                  )}
+                </div>
+                <span className="text-[11.5px] font-extrabold text-red-800 tabular-nums w-9 text-right"
+                      style={{ fontFamily: '"Menlo", monospace' }}>{secFmt(r.median)}</span>
+              </div>
+              <div className="text-[9.5px] text-stone-400 mt-1">
+                found <b className="text-stone-600">first</b> {pctFmt(r.pctFirst)} · <b className="text-stone-600">last</b> {pctFmt(r.pctLast)}
+                {mySpace[r.k] != null && <> · <b className="text-stone-900">you {secFmt(mySpace[r.k])}</b></>}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      )}
 
       <button onClick={() => setShowMore((v) => !v)} aria-expanded={showMore}
         className="w-full flex justify-between items-center h-11 px-3 mb-3 rounded-lg bg-white shadow-sm text-[13px] font-semibold text-stone-800">
