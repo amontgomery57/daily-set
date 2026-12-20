@@ -419,6 +419,10 @@ function buildPersonalHistogram(times, thisTime, binCount = 7) {
 // the private analytics dashboard's own n>=10 bar, since this is a smaller,
 // friendlier readout rather than a statistical claim.
 const MIN_SPLITS_FOR_PACE_CHART = 5;
+// A puzzle's median finish time is shown (finish screen, Archive) only once
+// this many people have finished it — below that one slow or fast player
+// moves it too much to mean anything.
+const DAY_MEDIAN_MIN_SOLVES = 50;
 
 // A splits array holds cumulative seconds per set, in find order. Convert
 // to per-position gaps: how long each individual set took to find, timed
@@ -1152,6 +1156,13 @@ const Storage = {
     if (!USE_SUPABASE || !name) return [];
     return cachedFetch(`pd:${name}`, HISTORY_CACHE_TTL_MS,
       () => sbRpc('player_days', { p_name: name }));
+  },
+  // Median finish time per puzzle date, only for dates with at least
+  // DAY_MEDIAN_MIN_SOLVES finishes. -> { 'YYYY-MM-DD': [n, medianSeconds] }
+  async loadDayMedians() {
+    if (!USE_SUPABASE) return {};
+    return cachedFetch('daymed', HISTORY_CACHE_TTL_MS * 5,
+      () => sbRpc('day_medians', { p_min: DAY_MEDIAN_MIN_SOLVES }));
   },
   // Field-wide median gap for the 1st..6th set. -> [{median, n}] x6
   async loadFieldPace() {
@@ -2264,6 +2275,13 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
     return { rank: idx + 1, total: entries.length };
   }, [shown, name, group]);
   const stillToPlay = group ? Math.max(0, group.members.length - Object.keys(shown).length) : 0;
+  // Everyone's median for this puzzle, from the same leaderboard rows as the
+  // rank, so the two always agree. Hidden until DAY_MEDIAN_MIN_SOLVES.
+  const dayMedian = useMemo(() => {
+    const times = Object.values(leaderboard || {}).map((r) => Number(r?.time))
+      .filter((t) => isFinite(t) && t > 0);
+    return times.length >= DAY_MEDIAN_MIN_SOLVES ? { med: computeMedian(times), n: times.length } : null;
+  }, [leaderboard]);
   return (
     <main className="flex-1 flex items-start justify-center p-4">
       <div className="max-w-md w-full bg-white rounded-xl shadow-md p-6">
@@ -2279,6 +2297,13 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
              style={{ fontFamily: '"Menlo", monospace' }}>
             {formatMmSs(result.time)}
           </p>
+          {dayMedian && (
+            <p className="text-xs text-stone-500 mt-1 tabular-nums">
+              Median <span className="font-semibold text-stone-700"
+                           style={{ fontFamily: '"Menlo", monospace' }}>{formatCompact(dayMedian.med)}</span>
+              {' '}· {dayMedian.n.toLocaleString()} players
+            </p>
+          )}
           {practice ? (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200
                           rounded-full inline-block px-3 py-1 mt-2">
@@ -2446,6 +2471,16 @@ function ArchivesContent({ myResults, todayKey, currentName,
     return () => { cancelled = true; };
   }, [currentName]);
 
+  // Median finish time per date (only dates with enough finishes).
+  const [dayMedians, setDayMedians] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    Storage.loadDayMedians()
+      .then((m) => { if (!cancelled && m && typeof m === 'object') setDayMedians(m); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   // === Lifetime stats (overall, not per visible month — the calendar lets
   // you browse around but your numbers stay yours) ===
   const lifetime = useMemo(() => {
@@ -2564,9 +2599,11 @@ function ArchivesContent({ myResults, todayKey, currentName,
     const medal = result ? medalFor(selectedDate) : null;
     const count = playerCount(selectedDate);
     const difficulty = computePuzzleDifficulty(generateDailyPuzzle(selectedDate));
-    return { result, isToday, isFuture, medal, count, difficulty };
+    const dm = dayMedians[selectedDate];
+    const median = Array.isArray(dm) && dm[0] >= DAY_MEDIAN_MIN_SOLVES ? { n: dm[0], med: Number(dm[1]) } : null;
+    return { result, isToday, isFuture, medal, count, difficulty, median };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, myResults, myDays, todayKey]);
+  }, [selectedDate, myResults, myDays, todayKey, dayMedians]);
 
   const MEDAL = { gold: '🥇', silver: '🥈', bronze: '🥉' };
   const RANK_WORD = { gold: '1st', silver: '2nd', bronze: '3rd' };
@@ -2787,7 +2824,15 @@ function ArchivesContent({ myResults, todayKey, currentName,
 // past day.
 function ArchiveDetailStrip({ dateKey, info, MEDAL, RANK_WORD,
                               onPlay, onPractice, onOpenScoring }) {
-  const { result, isToday, isFuture, medal, count, difficulty } = info;
+  const { result, isToday, isFuture, medal, count, difficulty, median } = info;
+  // Today's median stays hidden until you've solved it, like its difficulty.
+  const medianLine = median && (
+    <div className="text-xs text-stone-500 mt-1.5 tabular-nums">
+      Median <span className="font-semibold text-stone-700"
+                   style={{ fontFamily: '"Menlo", monospace' }}>{formatCompact(median.med)}</span>
+      {' '}· {median.n.toLocaleString()} players
+    </div>
+  );
   const dateLong = formatLongDate(dateKey);
   const wrap = "bg-white border border-stone-200 rounded-md mt-4 p-4 shadow-sm";
 
@@ -2840,6 +2885,7 @@ function ArchiveDetailStrip({ dateKey, info, MEDAL, RANK_WORD,
                 <span>{RANK_WORD[medal]} of {count} players</span>
               </div>
             )}
+            {medianLine}
           </div>
           <div className="text-2xl font-semibold text-red-700 tabular-nums flex-shrink-0"
                style={{ fontFamily: '"Menlo", monospace' }}>
@@ -2896,6 +2942,7 @@ function ArchiveDetailStrip({ dateKey, info, MEDAL, RANK_WORD,
               </>
             )}
           </div>
+          {medianLine}
         </div>
       </div>
       <button onClick={onPlay}
