@@ -5335,23 +5335,22 @@ function HowToContent({ onBack, onPlay }) {
 }
 
 // ===== Difficulty page =====
-// Order: what makes a puzzle hard (each cause named as a variable), the
-// formula in words, the formula in numbers with a worked example, the stars.
-// "Variety" is avgVars. The formula shown is computePuzzleDifficulty's with
-// its 0-10 scaling multiplied out: 10 / (RAW_SCORE_MAX - RAW_SCORE_MIN) = 5.
-// Times come from the Dec 2026 check described above computePuzzleDifficulty,
-// scaled to a player whose usual time is 2:00.
-// Variety and decoys: averages over 2.3M random 6-SET puzzles (the 1,635 daily
-// ones match). Limits: variety moves in sixths, so the edges between ratings
-// follow exactly from the score cuts; the overall ends (1.33, 4.00) are the
-// extremes seen in that sample. Decoys can't pass 3: an exhaustive search found
-// no 7 or 8 cards that hold exactly 6 SETs, so at least 9 cards are always used.
-// [level, score, variety avg, variety range, decoys avg, seconds]
+// Kept to what matters: the two causes, the formula with its weights drawn to
+// scale, and what each rating looks like. "Variety" is avgVars. The formula is
+// computePuzzleDifficulty's with the 0-10 scaling multiplied out (x5).
+// Averages are over 2.3M random 6-SET puzzles (the 1,635 daily ones match);
+// full ranges there: variety 1.33-2.33 / 2.17-3.00 / 2.83-4.00, decoys 0-3 at
+// every rating. Times come from the Dec 2026 check described above
+// computePuzzleDifficulty, scaled to a player whose usual time is 2:00.
+// [level, score, variety, decoys, seconds]
 const DIFFICULTY_ROWS = [
-  ['easy', `< ${SCORE_CUT_EASY}`, '2.2', '1.33–2.33', '1.0', 100],
-  ['medium', `${SCORE_CUT_EASY}–${SCORE_CUT_HARD}`, '2.7', '2.17–3.00', '1.1', 124],
-  ['hard', `≥ ${SCORE_CUT_HARD}`, '3.1', '2.83–4.00', '1.7', 139],
+  ['easy', `< ${SCORE_CUT_EASY}`, '2.2', '1.0', 100],
+  ['medium', `${SCORE_CUT_EASY}–${SCORE_CUT_HARD}`, '2.7', '1.1', 124],
+  ['hard', `≥ ${SCORE_CUT_HARD}`, '3.1', '1.7', 139],
 ];
+// Points each variable adds to the 0-10 score, per unit.
+const VARIETY_POINTS = 5;
+const DECOY_POINTS = 0.705;
 const LOW_VARIETY_SET = [1, 2, 3].map((number) => ({ color: 'red', shape: 'oval', shading: 'solid', number }));
 const HIGH_VARIETY_SET = [
   { color: 'red', shape: 'diamond', shading: 'solid', number: 1 },
@@ -5359,7 +5358,7 @@ const HIGH_VARIETY_SET = [
   { color: 'purple', shape: 'oval', shading: 'open', number: 3 },
 ];
 function ScoringContent({ onBack }) {
-  const h3 = 'font-semibold text-stone-800 text-lg mb-1.5 mt-7';
+  const h3 = 'font-semibold text-stone-800 text-lg mb-2 mt-7';
   const body = 'text-stone-700 text-[15px] leading-relaxed';
   const serif = { fontFamily: '"Georgia", serif' };
   const mono = { fontFamily: '"Menlo", monospace' };
@@ -5372,10 +5371,9 @@ function ScoringContent({ onBack }) {
       <h2 className="text-2xl font-bold text-stone-800 mb-2" style={serif}>What makes a puzzle hard</h2>
 
       <p className={body}>
-        <strong>1. <span className="text-red-700">Variety</span>: SETs that don't look alike.</strong>{' '}
-        Each of the four features (color, shape, shading, number) is either the same on all three
-        cards or different on all three. The more features that differ, the harder the SET is to
-        spot. Variety is the average number that differ across the puzzle's 6 SETs.
+        <strong className="text-red-700">Variety</strong> is how many of the four features (color,
+        shape, shading, number) differ within a SET, averaged over all 6 SETs. The more that
+        differ, the harder a SET is to spot.
       </p>
       <div className="grid grid-cols-2 gap-4 mt-2.5">
         {[['1 feature differs', LOW_VARIETY_SET], ['4 features differ', HIGH_VARIETY_SET]].map(([label, cards]) => (
@@ -5387,34 +5385,29 @@ function ScoringContent({ onBack }) {
           </div>
         ))}
       </div>
-      <p className={`${body} mt-5`}>
-        <strong>2. <span className="text-red-700">Decoys</span>: cards that go nowhere.</strong>{' '}
-        Decoys is the number of cards, out of the 12, that aren't in any SET. You still have to
-        check them and rule them out.
+      <p className={`${body} mt-4`}>
+        <strong className="text-stone-900">Decoys</strong> are cards that aren't in any SET.
       </p>
 
       <h3 className={h3} style={serif}>The formula</h3>
-      <p className="text-stone-800 text-[16px] leading-relaxed" style={serif}>
-        Score = <strong className="text-red-700">variety</strong>, plus a little for each{' '}
-        <strong className="text-red-700">decoy</strong>, stretched to a 0–10 scale.
-      </p>
-      <p className={`${body} mt-2`}>
-        Variety does most of the work: one decoy adds about a seventh as much as one extra point of
-        variety. With the actual numbers:
-      </p>
-      <div className="my-3 py-3 border-y border-stone-300 text-center text-stone-900 text-[12px] whitespace-nowrap overflow-x-auto" style={mono}>
-        score = 5 × (<span className="text-red-700 font-bold">variety</span> + 0.141 × <span className="text-red-700 font-bold">decoys</span> − 1.808)
+      <div className="text-center text-[13px] text-stone-600 whitespace-nowrap" style={mono}>
+        score = <span className="font-bold text-red-700">{VARIETY_POINTS} × variety</span>
+        {' + '}<span className="font-bold text-stone-900">{DECOY_POINTS} × decoys</span>{' − 9.04'}
       </div>
-      <p className={`${body} mb-2`}>
-        The 0.141 is the weight on decoys. Subtracting 1.808 and multiplying by 5 is only the
-        stretch to 0–10; anything past either end is capped.
-      </p>
-      <p className={body}>
-        For example, a puzzle with variety 2.5 and 3 decoys scores
-        5 × (2.5 + 0.423 − 1.808) = <strong>5.6</strong>, which is Medium.
-      </p>
+      <div className="mt-4 space-y-2">
+        {[['+1 variety', VARIETY_POINTS, 'bg-red-700', 'text-red-700'],
+          ['+1 decoy', DECOY_POINTS, 'bg-stone-800', 'text-stone-900']].map(([label, pts, bar, text]) => (
+          <div key={label} className="flex items-center text-[13px]">
+            <span className={`w-20 flex-shrink-0 font-semibold ${text}`}>{label}</span>
+            <span className="flex-1 flex items-center">
+              <span className={`h-6 ${bar}`} style={{ width: `${(pts / VARIETY_POINTS) * 74}%` }} aria-hidden="true" />
+              <span className="pl-2 whitespace-nowrap tabular-nums text-stone-700">+{pts.toFixed(1)} points</span>
+            </span>
+          </div>
+        ))}
+      </div>
 
-      <h3 className={h3} style={serif}>From score to stars</h3>
+      <h3 className={h3} style={serif}>The ratings</h3>
       <table className="w-full text-[13.5px] border-y border-stone-200">
         <thead>
           <tr className="text-[11.5px] text-stone-500">
@@ -5425,36 +5418,18 @@ function ScoringContent({ onBack }) {
           </tr>
         </thead>
         <tbody>
-          {DIFFICULTY_ROWS.map(([level, score, variety, varietyRange, decoys, secs]) => (
-            <tr key={level} className="border-t border-stone-200 align-top tabular-nums whitespace-nowrap">
+          {DIFFICULTY_ROWS.map(([level, score, variety, decoys, secs]) => (
+            <tr key={level} className="border-t border-stone-200 tabular-nums whitespace-nowrap text-stone-800">
               <td className="py-2"><DifficultyBadge difficulty={{ level }} showLabel /></td>
-              <td className="py-2 pl-1.5 text-right text-stone-700">{score}</td>
-              <td className="py-2 pl-1.5 text-right font-semibold text-stone-800">
-                {variety}<span className="block text-[11px] font-normal text-stone-500">{varietyRange}</span>
-              </td>
-              <td className="py-2 pl-1.5 text-right font-semibold text-stone-800">
-                {decoys}<span className="block text-[11px] font-normal text-stone-500">0–3</span>
-              </td>
-              <td className="py-2 pl-1.5 text-right font-semibold text-stone-800">{formatCompact(secs)}</td>
+              <td className="py-2 pl-1.5 text-right">{score}</td>
+              <td className="py-2 pl-1.5 text-right">{variety}</td>
+              <td className="py-2 pl-1.5 text-right">{decoys}</td>
+              <td className="py-2 pl-1.5 text-right">{formatCompact(secs)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
-        Variety and decoys show the average, with the full range below it.<br />
-        *Typical time for a player who usually takes 2:00.
-      </p>
-      <p className={`${body} mt-4`}>
-        Variety mostly settles the rating: below 2.17 is always Easy and above 3.00 is always Hard.
-        Where two ranges overlap, the decoys decide. Decoys alone can't tell you the rating, since
-        any puzzle can have from 0 to 3.
-      </p>
-
-      <p className={`${body} mt-5`}>
-        The decoy weight and the times come from real solves, each compared with that player's own usual
-        time. The score uses only the cards, so it's better at predicting how a day goes for
-        everyone than how your own solve will go.
-      </p>
+      <p className="text-xs text-stone-500 mt-1.5">Scores run 0–10. Variety and decoys are averages.<br />*For a player who usually takes 2:00.</p>
     </main>
   );
 }
