@@ -5335,46 +5335,43 @@ function HowToContent({ onBack, onPlay }) {
 }
 
 // ===== Difficulty page =====
-// Deliberately one screen: what the stars mean, then the two things behind
-// them. Times come from the Dec 2026 check described above
-// computePuzzleDifficulty, scaled to a player whose usual time is 2:00.
-const DIFFICULTY_TIMES = { easy: 100, medium: 124, hard: 139 };
-const EASY_SET = [1, 2, 3].map((number) => ({ color: 'red', shape: 'oval', shading: 'solid', number }));
-const HARD_SET = [
+// Order: what makes a puzzle hard (each cause named as a variable), the
+// formula in words, the formula in numbers with a worked example, the stars.
+// "Variety" is avgVars. The formula shown is computePuzzleDifficulty's with
+// its 0-10 scaling multiplied out: 10 / (RAW_SCORE_MAX - RAW_SCORE_MIN) = 5.
+// Times come from the Dec 2026 check described above computePuzzleDifficulty,
+// scaled to a player whose usual time is 2:00.
+const DIFFICULTY_ROWS = [
+  ['easy', `under ${SCORE_CUT_EASY}`, 100],
+  ['medium', `${SCORE_CUT_EASY} to ${SCORE_CUT_HARD}`, 124],
+  ['hard', `${SCORE_CUT_HARD} and up`, 139],
+];
+const LOW_VARIETY_SET = [1, 2, 3].map((number) => ({ color: 'red', shape: 'oval', shading: 'solid', number }));
+const HIGH_VARIETY_SET = [
   { color: 'red', shape: 'diamond', shading: 'solid', number: 1 },
   { color: 'green', shape: 'squiggle', shading: 'striped', number: 2 },
   { color: 'purple', shape: 'oval', shading: 'open', number: 3 },
 ];
 function ScoringContent({ onBack }) {
-  const h3 = 'font-semibold text-stone-800 text-lg mb-1 mt-6';
+  const h3 = 'font-semibold text-stone-800 text-lg mb-1.5 mt-7';
+  const body = 'text-stone-700 text-[15px] leading-relaxed';
   const serif = { fontFamily: '"Georgia", serif' };
+  const mono = { fontFamily: '"Menlo", monospace' };
   return (
     <main className="flex-1 p-3 max-w-md w-full mx-auto">
       <button onClick={onBack}
         className="text-sm text-red-700 hover:text-red-900 font-medium mb-3 inline-flex items-center gap-1">
         ← Back
       </button>
-      <h2 className="text-2xl font-bold text-stone-800 mb-1" style={serif}>Difficulty</h2>
-      <p className="text-stone-700 text-[15px]">
-        If you usually take 2:00, expect about:
-      </p>
-      <div className="mt-2 border-y border-stone-200 divide-y divide-stone-200">
-        {DIFFICULTY_ORDER.map((level) => (
-          <div key={level} className="flex items-center justify-between py-2.5 px-1 text-[15px]">
-            <DifficultyBadge difficulty={{ level }} showLabel />
-            <span className="font-bold tabular-nums text-stone-800" style={{ fontFamily: '"Menlo", monospace' }}>
-              {formatCompact(DIFFICULTY_TIMES[level])}
-            </span>
-          </div>
-        ))}
-      </div>
+      <h2 className="text-2xl font-bold text-stone-800 mb-2" style={serif}>What makes a puzzle hard</h2>
 
-      <h3 className={h3} style={serif}>What makes a puzzle hard</h3>
-      <p className="text-stone-700 text-[15px] mb-2.5">
-        <strong>SETs that don't look alike.</strong> The more the three cards differ, the harder they are to spot.
+      <p className={body}>
+        <strong>1. SETs that don't look alike.</strong> Each of the four features (color, shape,
+        shading, number) is either the same on all three cards or different on all three. The more
+        features that differ, the harder the SET is to spot.
       </p>
-      <div className="grid grid-cols-2 gap-4">
-        {[['Easy to spot', EASY_SET], ['Hard to spot', HARD_SET]].map(([label, cards]) => (
+      <div className="grid grid-cols-2 gap-4 mt-2.5">
+        {[['1 feature differs', LOW_VARIETY_SET], ['4 features differ', HIGH_VARIETY_SET]].map(([label, cards]) => (
           <div key={label}>
             <div className="grid grid-cols-3 gap-1">
               {cards.map((c, i) => <MiniCard key={i} card={c} />)}
@@ -5383,12 +5380,65 @@ function ScoringContent({ onBack }) {
           </div>
         ))}
       </div>
-      <p className="text-stone-700 text-[15px] mt-4">
-        <strong>Cards that aren't in any SET.</strong> They're only there to distract you.
+      <p className={`${body} mt-2.5 pl-3 border-l-2 border-red-700`}>
+        <strong className="text-red-700">Variety</strong> is the average number of features that
+        differ, across the puzzle's 6 SETs. It runs from 1 to 4.
       </p>
 
-      <p className="text-sm text-stone-500 mt-6 pt-3 border-t border-stone-200">
-        The stars are set from the cards before anyone plays, so your own time can go either way.
+      <p className={`${body} mt-5`}>
+        <strong>2. Cards that go nowhere.</strong> Some of the 12 cards aren't in any SET, but you
+        still have to check them and rule them out.
+      </p>
+      <p className={`${body} mt-2.5 pl-3 border-l-2 border-red-700`}>
+        <strong className="text-red-700">Decoys</strong> is the number of cards that aren't in any SET.
+      </p>
+
+      <h3 className={h3} style={serif}>The formula</h3>
+      <p className="text-stone-800 text-[16px] leading-relaxed" style={serif}>
+        Score = <strong className="text-red-700">variety</strong>, plus a little for each{' '}
+        <strong className="text-red-700">decoy</strong>, stretched to a 0–10 scale.
+      </p>
+      <p className={`${body} mt-2`}>
+        Variety does most of the work: one decoy adds about a seventh as much as one extra point of
+        variety. With the actual numbers:
+      </p>
+      <div className="my-3 py-3 border-y border-stone-300 text-center text-stone-900 text-[12px] whitespace-nowrap overflow-x-auto" style={mono}>
+        score = 5 × (<span className="text-red-700 font-bold">variety</span> + 0.141 × <span className="text-red-700 font-bold">decoys</span> − 1.808)
+      </div>
+      <p className={`${body} mb-2`}>
+        The 0.141 is the weight on decoys. Subtracting 1.808 and multiplying by 5 is only the
+        stretch to 0–10; anything past either end is capped.
+      </p>
+      <p className={body}>
+        For example, a puzzle with variety 2.5 and 3 decoys scores
+        5 × (2.5 + 0.423 − 1.808) = <strong>5.6</strong>, which is Medium.
+      </p>
+
+      <h3 className={h3} style={serif}>From score to stars</h3>
+      <table className="w-full text-[14px] border-y border-stone-200">
+        <thead>
+          <tr className="text-xs text-stone-500">
+            <th className="py-1.5 px-1 text-left font-medium">Rating</th>
+            <th className="py-1.5 px-1 text-right font-medium">Score</th>
+            <th className="py-1.5 px-1 text-right font-medium">Typical time*</th>
+          </tr>
+        </thead>
+        <tbody>
+          {DIFFICULTY_ROWS.map(([level, range, secs]) => (
+            <tr key={level} className="border-t border-stone-200">
+              <td className="py-2 px-1"><DifficultyBadge difficulty={{ level }} showLabel /></td>
+              <td className="py-2 px-1 text-right tabular-nums text-stone-700">{range}</td>
+              <td className="py-2 px-1 text-right tabular-nums font-bold text-stone-800" style={mono}>{formatCompact(secs)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-stone-500 mt-1.5">*For a player who usually takes 2:00.</p>
+
+      <p className={`${body} mt-5`}>
+        The weights and times come from real solves, each compared with that player's own usual
+        time. The score uses only the cards, so it's better at predicting how a day goes for
+        everyone than how your own solve will go.
       </p>
     </main>
   );
