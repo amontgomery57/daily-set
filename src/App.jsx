@@ -2261,7 +2261,7 @@ function ShareResultButton({ dateKey, time, name, isToday }) {
 // ===== Completed content =====
 function CompletedContent({ result, leaderboard, name, isPlayingToday, practice, dateKey,
                             msUntilTomorrow, puzzle, myResults, onPlayToday, onPlayerClick,
-                            nextUnplayedDate, onPlayDate,
+                            nextUnplayedDate, onPlayDate, onPractice,
                             onRefresh, refreshing, onRename, onOpenScoring,
                             groups = [], scope = 'all', onScopeChange, onOpenLeaderboard,
                             onCreateAccount }) {
@@ -2289,6 +2289,13 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
       .filter((t) => isFinite(t) && t > 0);
     return times.length >= DAY_MEDIAN_MIN_SOLVES ? { med: computeMedian(times), n: times.length } : null;
   }, [leaderboard]);
+  const replayBtn = (
+    <button onClick={onPractice}
+      className="px-4 py-2 border border-stone-300 hover:bg-stone-50 text-stone-700 rounded-md
+                 text-sm font-medium transition-colors">
+      {practice ? 'Practice again' : 'Replay for practice'}
+    </button>
+  );
   return (
     <main className="flex-1 flex items-start justify-center p-4">
       <div className="max-w-md w-full bg-white rounded-xl shadow-md p-6">
@@ -2314,7 +2321,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
           {practice ? (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200
                           rounded-full inline-block px-3 py-1 mt-2">
-              Replay of {formatShortDate(dateKey)} — doesn't count toward your stats
+              Replay of {formatShortDate(dateKey)} — doesn't count
             </p>
           ) : !isPlayingToday && (
             <p className="text-xs text-stone-500 mt-1">
@@ -2419,6 +2426,12 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
                   Play another from the archive →
                 </button>
               )}
+              {replayBtn}
+              {practice && (
+                <button onClick={onPlayToday} className="text-[13px] font-medium text-red-700 hover:text-red-900">
+                  Back to today's result
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -2436,6 +2449,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
                              : 'bg-red-700 hover:bg-red-800 text-white'}`}>
                 Play today's puzzle →
               </button>
+              {replayBtn}
             </>
           )}
           <button onClick={onRename}
@@ -2448,6 +2462,11 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
   );
 }
 
+// Finished while it was still that day's puzzle? Puzzle days are UTC days, so
+// this compares UTC dates (the evening before, in the US, counts).
+const solvedOnDay = (dateKey, result) =>
+  !!result?.completedAt && utcDateKey(new Date(Number(result.completedAt))) <= dateKey;
+
 // ===== Archives content =====
 // NYT-style monthly calendar. Each cell shows just the day number; the cell
 // background carries completion state (solid red = solved, white card =
@@ -2456,11 +2475,11 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
 // players that day. Tapping a cell expands a detail strip below with the
 // puzzle's difficulty, the player's time (if solved), rank info, and a
 // play/play-again button. Month nav arrows let users browse any prior month.
-function ArchivesContent({ myResults, todayKey, currentName,
+function ArchivesContent({ myResults, todayKey, currentName, initialDate,
                            onPlayDate, onPractice, onOpenScoring }) {
   const todayMonth = todayKey.substring(0, 7);  // "2026-05"
-  const [viewMonth, setViewMonth] = useState(todayMonth);
-  const [selectedDate, setSelectedDate] = useState(todayKey);
+  const [viewMonth, setViewMonth] = useState((initialDate || todayKey).substring(0, 7));
+  const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
 
   // Medals need this player's rank among everyone who solved each day. The
   // server returns just this player's days with rank + finisher count.
@@ -2878,7 +2897,8 @@ function ArchiveDetailStrip({ dateKey, info, MEDAL, RANK_WORD,
               {dateLong}
             </div>
             <div className="text-xs text-stone-500 mt-1 flex items-center gap-1.5 flex-wrap">
-              <span>solved</span>
+              <span>{solvedOnDay(dateKey, result) ? 'Solved on the day'
+                : result.completedAt ? `Solved ${formatPlayedDate(utcDateKey(new Date(Number(result.completedAt))))}` : 'Solved'}</span>
               {difficulty && (
                 <>
                   <span className="text-stone-300">·</span>
@@ -3204,6 +3224,96 @@ function MyStats({ days, me, field, todayKey, onOpenArchive }) {
         <span>Every puzzle you've played</span><span className="text-red-700">›</span>
       </button>
     </>
+  );
+}
+
+// "Dec 22", with the year added for any other year ("Dec 22 '25").
+function formatPlayedDate(dateKey) {
+  const short = formatShortDate(dateKey);
+  return dateKey.slice(0, 4) === utcDateKey().slice(0, 4) ? short : `${short} ’${dateKey.slice(2, 4)}`;
+}
+
+// ===== Stats: every puzzle you've played =====
+// One dense row per daily result. Tap a heading to sort, a row to open that
+// day in the archive.
+function PlayedTable({ currentName, onBack, onOpenDate }) {
+  const [days, setDays] = useState(undefined);
+  const [sort, setSort] = useState({ by: 'date', dir: -1 });
+  useEffect(() => {
+    let cancelled = false;
+    Storage.loadPlayerDays(currentName)
+      .then((d) => { if (!cancelled) setDays(Array.isArray(d) ? d : []); })
+      .catch(() => { if (!cancelled) setDays([]); });
+    return () => { cancelled = true; };
+  }, [currentName]);
+
+  const rows = useMemo(() => {
+    const out = (days || []).map(([date, t, rank, total, level]) => ({
+      date, time: Number(t), rank, total, level: DIFFICULTY_ORDER.indexOf(level),
+    }));
+    const { by, dir } = sort;
+    return out.sort((a, b) => {
+      if (by !== 'date') {
+        const d = a[by] - b[by];
+        if (d) return d * dir;
+        if (by === 'rank' && a.total !== b.total) return b.total - a.total;
+        return a.date < b.date ? 1 : -1;
+      }
+      return (a.date < b.date ? -1 : 1) * dir;
+    });
+  }, [days, sort]);
+
+  const FIRST = { date: -1, time: 1, rank: 1, level: -1 };
+  const pick = (by) => setSort((s) => (s.by === by ? { by, dir: -s.dir } : { by, dir: FIRST[by] }));
+  const mono = { fontFamily: '"Menlo", monospace' };
+  const th = (by, label, align) => (
+    <th scope="col" aria-sort={sort.by === by ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}
+      className="p-0 font-semibold border-b border-stone-300 bg-stone-50">
+      <button onClick={() => pick(by)}
+        className={`w-full h-8 px-2 text-[11px] whitespace-nowrap ${align} ${sort.by === by ? 'text-stone-900' : 'text-stone-500'}`}>
+        {label}<span aria-hidden="true" className="inline-block w-2.5 text-center">{sort.by === by ? (sort.dir > 0 ? '↑' : '↓') : ''}</span>
+      </button>
+    </th>
+  );
+
+  return (
+    <main className="flex-1 p-3 max-w-2xl w-full mx-auto">
+      <button onClick={onBack} className="text-[13px] font-medium text-red-700 hover:text-red-900 h-8 -mt-1">‹ Stats</button>
+      <div className="flex items-baseline justify-between mb-2">
+        <h2 className="text-lg font-bold text-stone-900" style={{ fontFamily: '"Georgia", serif' }}>Every puzzle you've played</h2>
+        {days && <span className="text-[12px] text-stone-500 tabular-nums">{rows.length.toLocaleString()}</span>}
+      </div>
+      {days === undefined ? (
+        <div className="text-center text-stone-500 py-10">Loading…</div>
+      ) : rows.length === 0 ? (
+        <div className="text-stone-500 text-sm py-6">Puzzles you finish will be listed here.</div>
+      ) : (
+        <div className="bg-white border border-stone-200 rounded-md overflow-clip">
+          <table className="w-full border-separate border-spacing-0 text-[13px] tabular-nums">
+            <thead className="sticky top-0 z-10">
+              <tr>
+                {th('date', 'Date', 'text-left')}{th('time', 'Time', 'text-right')}{th('rank', 'Rank', 'text-right')}{th('level', 'Level', 'text-left')}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.date} onClick={() => onOpenDate(r.date)}
+                  className="cursor-pointer hover:bg-stone-50 [&>td]:border-b [&>td]:border-stone-100">
+                  <td className="px-2 h-[30px] whitespace-nowrap">
+                    <button className="text-stone-800" aria-label={`Open ${r.date} in the archive`}>
+                      <span className="inline-block w-[30px] text-left text-stone-400">{shortWeekday(r.date)}</span>{formatPlayedDate(r.date)}
+                    </button>
+                  </td>
+                  <td className="px-2 text-right font-semibold text-stone-900 pr-4" style={mono}>{formatMmSs(r.time)}</td>
+                  <td className="px-2 text-right whitespace-nowrap pr-4 text-stone-800">{r.rank}<span className="text-stone-400"> / {r.total}</span></td>
+                  <td className="px-2">{r.level >= 0 ? <DifficultyBadge difficulty={{ level: DIFFICULTY_ORDER[r.level] }} /> : <span className="text-stone-300">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </main>
   );
 }
 
@@ -6550,6 +6660,7 @@ export default function App() {
   // Practice mode: replaying a puzzle you've already solved. The game plays
   // normally; the result goes to practice_results, never the leaderboard.
   const [practiceMode, setPracticeMode] = useState(false);
+  const [practiceRun, setPracticeRun] = useState(0);  // counts replays, so each one starts on a clean board
   const activeDate = playingDate || todayKey;
   const isPlayingToday = !playingDate;
 
@@ -6557,6 +6668,7 @@ export default function App() {
   const targetSets = puzzle.sets.length;
 
   const [name, setNameState] = useState(null);
+  const [archiveDate, setArchiveDate] = useState(null);  // day to open the archive on (from the played table)
   const [loadingName, setLoadingName] = useState(true);
 
   const [myResults, setMyResults] = useState({});
@@ -6729,11 +6841,14 @@ export default function App() {
     if (loadingName || !name) return;
     // Reload when the date OR the player changes: on a shared computer the
     // next student must not inherit the previous one's solved puzzle.
-    const stateKey = `${name}|${activeDate}`;
+    // Starting or leaving a replay reloads too, even on the same date, so a
+    // replay never inherits the last run's sets and clock.
+    const mode = practiceMode ? `|p${practiceRun}` : '';
+    const stateKey = `${name}|${activeDate}${mode}`;
     if (lastActiveDateRef.current === stateKey) return;
     // A made-up name swapped for a free one mid-start is the same player.
     const ren = autoRenameRef.current;
-    if (ren && name === ren.to && lastActiveDateRef.current === `${ren.from}|${activeDate}`) {
+    if (ren && name === ren.to && lastActiveDateRef.current === `${ren.from}|${activeDate}${mode}`) {
       autoRenameRef.current = null;
       lastActiveDateRef.current = stateKey;
       return;
@@ -6778,7 +6893,7 @@ export default function App() {
     })();
 
     return () => { cancelled = true; };
-  }, [activeDate, name, loadingName, puzzle.cards, practiceMode]);
+  }, [activeDate, name, loadingName, puzzle.cards, practiceMode, practiceRun]);
 
   // === Registering a made-up name (see makeAutoName) ===
   // Resolves to the name in use once it is registered (or null if there was
@@ -7136,7 +7251,7 @@ export default function App() {
   const activeTab = (view === 'account' || view === 'switch') ? null
                   : view === 'archives' ? 'archives'
                   : view === 'leaderboard' ? 'leaderboard'
-                  : view === 'stats' ? 'stats'
+                  : (view === 'stats' || view === 'played') ? 'stats'
                   : view === 'survivor' ? 'survivor'
                   : view === 'playerStats' ? 'leaderboard'
                   : view === 'group' ? 'leaderboard'
@@ -7147,6 +7262,17 @@ export default function App() {
                   : playingDate ? 'archives'  // archived puzzle in game view
                   : 'game';
 
+  // Replay an already-solved puzzle without it counting.
+  const startPractice = (date) => {
+    setPracticeMode(true);
+    setPracticeRun((n) => n + 1);
+    Storage.noteEventDetail('practice_started', '');
+    setCurrentResult(null);
+    setPlayingDate(date === todayKey ? null : date);
+    setView('game');
+    window.scrollTo(0, 0);
+  };
+
   const handleTabChange = (tab) => {
     Storage.noteEventDetail('tab_view', tab);
     if (tab === 'game') {
@@ -7154,6 +7280,7 @@ export default function App() {
       setPlayingDate(null);
       setView('game');
     } else if (tab === 'archives') {
+      setArchiveDate(null);
       setView('archives');
     } else if (tab === 'leaderboard') {
       setViewingPlayer(null);
@@ -7279,6 +7406,7 @@ export default function App() {
 
       {view === 'archives' && (
         <ArchivesContent
+          initialDate={archiveDate}
           myResults={myResults}
           todayKey={todayKey}
           currentName={name}
@@ -7289,15 +7417,7 @@ export default function App() {
             else setPlayingDate(date);
             setView('game');
           }}
-          onPractice={(date) => {
-            // Replay an already-solved puzzle without it counting.
-            setPracticeMode(true);
-            Storage.noteEventDetail('practice_started', '');
-            setCurrentResult(null);
-            if (date === todayKey) setPlayingDate(null);
-            else setPlayingDate(date);
-            setView('game');
-          }}
+          onPractice={startPractice}
           onOpenScoring={openScoring}
         />
       )}
@@ -7403,7 +7523,15 @@ export default function App() {
           onOpenScoring={openScoring}
           view={statsView}
           onViewChange={setStatsView}
-          onOpenArchive={() => setView('archives')}
+          onOpenArchive={() => { setView('played'); window.scrollTo(0, 0); }}
+        />
+      )}
+
+      {view === 'played' && (
+        <PlayedTable
+          currentName={name}
+          onBack={() => { setStatsView('me'); setView('stats'); }}
+          onOpenDate={(d) => { setArchiveDate(d); setView('archives'); window.scrollTo(0, 0); }}
         />
       )}
 
@@ -7433,6 +7561,7 @@ export default function App() {
           puzzle={puzzle}
           myResults={myResults}
           onPlayToday={() => handleTabChange('game')}
+          onPractice={() => startPractice(activeDate)}
           nextUnplayedDate={nextUnplayedDate}
           onPlayDate={(date) => { setPracticeMode(false); setPlayingDate(date); setView('game'); }}
           onPlayerClick={openPlayerStats}
