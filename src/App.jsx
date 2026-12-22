@@ -1997,7 +1997,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
       {practice && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-800 text-[11.5px]
                         font-medium text-center py-1.5 px-3">
-          🎯 Practice mode — this replay won't be saved or counted
+          🎯 Practice mode — this replay doesn't count toward your stats
         </div>
       )}
       <div className="text-center pt-3 pb-1">
@@ -2314,7 +2314,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
           {practice ? (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200
                           rounded-full inline-block px-3 py-1 mt-2">
-              Replay of {formatShortDate(dateKey)} — not saved, not counted
+              Replay of {formatShortDate(dateKey)} — doesn't count toward your stats
             </p>
           ) : !isPlayingToday && (
             <p className="text-xs text-stone-500 mt-1">
@@ -6548,7 +6548,7 @@ export default function App() {
   const [todayKey, setTodayKey] = useState(() => utcDateKey());
   const [playingDate, setPlayingDate] = useState(null);
   // Practice mode: replaying a puzzle you've already solved. The game plays
-  // normally but the result is NOT saved and does NOT touch the leaderboard.
+  // normally; the result goes to practice_results, never the leaderboard.
   const [practiceMode, setPracticeMode] = useState(false);
   const activeDate = playingDate || todayKey;
   const isPlayingToday = !playingDate;
