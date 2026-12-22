@@ -5366,9 +5366,10 @@ function ScoringContent({ onBack }) {
       <h2 className="text-2xl font-bold text-stone-800 mb-2" style={serif}>What makes a puzzle hard</h2>
 
       <p className={body}>
-        <strong>1. SETs that don't look alike.</strong> Each of the four features (color, shape,
-        shading, number) is either the same on all three cards or different on all three. The more
-        features that differ, the harder the SET is to spot.
+        <strong>1. <span className="text-red-700">Variety</span>: SETs that don't look alike.</strong>{' '}
+        Each of the four features (color, shape, shading, number) is either the same on all three
+        cards or different on all three. The more features that differ, the harder the SET is to
+        spot. Variety is the average number that differ across the puzzle's 6 SETs, from 1 to 4.
       </p>
       <div className="grid grid-cols-2 gap-4 mt-2.5">
         {[['1 feature differs', LOW_VARIETY_SET], ['4 features differ', HIGH_VARIETY_SET]].map(([label, cards]) => (
@@ -5380,17 +5381,10 @@ function ScoringContent({ onBack }) {
           </div>
         ))}
       </div>
-      <p className={`${body} mt-2.5 pl-3 border-l-2 border-red-700`}>
-        <strong className="text-red-700">Variety</strong> is the average number of features that
-        differ, across the puzzle's 6 SETs. It runs from 1 to 4.
-      </p>
-
       <p className={`${body} mt-5`}>
-        <strong>2. Cards that go nowhere.</strong> Some of the 12 cards aren't in any SET, but you
-        still have to check them and rule them out.
-      </p>
-      <p className={`${body} mt-2.5 pl-3 border-l-2 border-red-700`}>
-        <strong className="text-red-700">Decoys</strong> is the number of cards that aren't in any SET.
+        <strong>2. <span className="text-red-700">Decoys</span>: cards that go nowhere.</strong>{' '}
+        Decoys is the number of cards, out of the 12, that aren't in any SET. You still have to
+        check them and rule them out.
       </p>
 
       <h3 className={h3} style={serif}>The formula</h3>
