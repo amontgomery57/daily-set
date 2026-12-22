@@ -3726,6 +3726,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
 // dash and populate as the window grows.
 const LB_MIN_PUZZLES = 3;    // finishes needed to qualify on Week/Month/All-time
 const DAYS_PAGE = 7;         // "Earlier days" page size on the Today view
+const LB_MEDAL_MIN_ALL = 20; // finishes needed for an All-time medal
 const LB_PAGE = 50;          // players per page on every leaderboard view
 const DAY_PREVIEW = 10;      // players listed when an earlier day is opened
 
@@ -3990,7 +3991,8 @@ function LeaderboardContent({ todayKey, initialDay, currentName, onPlayerClick, 
         name: p.name, value: formatCompact(p.time),
         sub: i === 0 ? 'fastest' : `+${formatCompact(p.time - winnerTime)}`,
       }))
-    : [...qualified].sort((a, b) => a.avg - b.avg).slice(0, 3).map((p) => ({
+    : qualified.filter((p) => period !== 'all' || p.n >= LB_MEDAL_MIN_ALL)
+        .sort((a, b) => a.avg - b.avg).slice(0, 3).map((p) => ({
         name: p.name, value: formatCompact(p.avg), sub: `avg of ${p.n}`,
       }));
   // The all-time crown goes to the best WIN RATE, not the fastest average — a
@@ -4365,7 +4367,7 @@ function LeaderboardContent({ todayKey, initialDay, currentName, onPlayerClick, 
             ? `Members of ${group.name} who finished this puzzle. ‹ › steps through past days.`
             : isToday
             ? 'Everyone who finished this puzzle. ‹ › steps through past days.'
-            : `${LB_MIN_PUZZLES}+ puzzles to qualify. Win % counts contested days only. Tap a column to sort, or a row for that player's profile.`}
+            : `${LB_MIN_PUZZLES}+ puzzles to qualify${period === 'all' ? `, ${LB_MEDAL_MIN_ALL}+ for a medal` : ''}. Win % counts contested days only. Tap a column to sort, or a row for that player's profile.`}
         </div>
       </div>
 
