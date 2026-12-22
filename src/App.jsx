@@ -5341,10 +5341,16 @@ function HowToContent({ onBack, onPlay }) {
 // its 0-10 scaling multiplied out: 10 / (RAW_SCORE_MAX - RAW_SCORE_MIN) = 5.
 // Times come from the Dec 2026 check described above computePuzzleDifficulty,
 // scaled to a player whose usual time is 2:00.
+// Variety and decoys: averages over 2.3M random 6-SET puzzles (the 1,635 daily
+// ones match). Limits: variety moves in sixths, so the edges between ratings
+// follow exactly from the score cuts; the overall ends (1.33, 4.00) are the
+// extremes seen in that sample. Decoys can't pass 3: an exhaustive search found
+// no 7 or 8 cards that hold exactly 6 SETs, so at least 9 cards are always used.
+// [level, score, variety avg, variety range, decoys avg, seconds]
 const DIFFICULTY_ROWS = [
-  ['easy', `under ${SCORE_CUT_EASY}`, 100],
-  ['medium', `${SCORE_CUT_EASY} to ${SCORE_CUT_HARD}`, 124],
-  ['hard', `${SCORE_CUT_HARD} and up`, 139],
+  ['easy', `< ${SCORE_CUT_EASY}`, '2.2', '1.33–2.33', '1.0', 100],
+  ['medium', `${SCORE_CUT_EASY}–${SCORE_CUT_HARD}`, '2.7', '2.17–3.00', '1.1', 124],
+  ['hard', `≥ ${SCORE_CUT_HARD}`, '3.1', '2.83–4.00', '1.7', 139],
 ];
 const LOW_VARIETY_SET = [1, 2, 3].map((number) => ({ color: 'red', shape: 'oval', shading: 'solid', number }));
 const HIGH_VARIETY_SET = [
@@ -5369,7 +5375,7 @@ function ScoringContent({ onBack }) {
         <strong>1. <span className="text-red-700">Variety</span>: SETs that don't look alike.</strong>{' '}
         Each of the four features (color, shape, shading, number) is either the same on all three
         cards or different on all three. The more features that differ, the harder the SET is to
-        spot. Variety is the average number that differ across the puzzle's 6 SETs, from 1 to 4.
+        spot. Variety is the average number that differ across the puzzle's 6 SETs.
       </p>
       <div className="grid grid-cols-2 gap-4 mt-2.5">
         {[['1 feature differs', LOW_VARIETY_SET], ['4 features differ', HIGH_VARIETY_SET]].map(([label, cards]) => (
@@ -5409,28 +5415,43 @@ function ScoringContent({ onBack }) {
       </p>
 
       <h3 className={h3} style={serif}>From score to stars</h3>
-      <table className="w-full text-[14px] border-y border-stone-200">
+      <table className="w-full text-[13.5px] border-y border-stone-200">
         <thead>
-          <tr className="text-xs text-stone-500">
-            <th className="py-1.5 px-1 text-left font-medium">Rating</th>
-            <th className="py-1.5 px-1 text-right font-medium">Score</th>
-            <th className="py-1.5 px-1 text-right font-medium">Typical time*</th>
+          <tr className="text-[11.5px] text-stone-500">
+            <th className="py-1.5 text-left font-medium">Rating</th>
+            {['Score', 'Variety', 'Decoys', 'Time*'].map((h) => (
+              <th key={h} className="py-1.5 pl-1.5 text-right font-medium">{h}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {DIFFICULTY_ROWS.map(([level, range, secs]) => (
-            <tr key={level} className="border-t border-stone-200">
-              <td className="py-2 px-1"><DifficultyBadge difficulty={{ level }} showLabel /></td>
-              <td className="py-2 px-1 text-right tabular-nums text-stone-700">{range}</td>
-              <td className="py-2 px-1 text-right tabular-nums font-bold text-stone-800" style={mono}>{formatCompact(secs)}</td>
+          {DIFFICULTY_ROWS.map(([level, score, variety, varietyRange, decoys, secs]) => (
+            <tr key={level} className="border-t border-stone-200 align-top tabular-nums whitespace-nowrap">
+              <td className="py-2"><DifficultyBadge difficulty={{ level }} showLabel /></td>
+              <td className="py-2 pl-1.5 text-right text-stone-700">{score}</td>
+              <td className="py-2 pl-1.5 text-right font-semibold text-stone-800">
+                {variety}<span className="block text-[11px] font-normal text-stone-500">{varietyRange}</span>
+              </td>
+              <td className="py-2 pl-1.5 text-right font-semibold text-stone-800">
+                {decoys}<span className="block text-[11px] font-normal text-stone-500">0–3</span>
+              </td>
+              <td className="py-2 pl-1.5 text-right font-semibold text-stone-800">{formatCompact(secs)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="text-xs text-stone-500 mt-1.5">*For a player who usually takes 2:00.</p>
+      <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
+        Variety and decoys show the average, with the full range below it.<br />
+        *Typical time for a player who usually takes 2:00.
+      </p>
+      <p className={`${body} mt-4`}>
+        Variety mostly settles the rating: below 2.17 is always Easy and above 3.00 is always Hard.
+        Where two ranges overlap, the decoys decide. Decoys alone can't tell you the rating, since
+        any puzzle can have from 0 to 3.
+      </p>
 
       <p className={`${body} mt-5`}>
-        The weights and times come from real solves, each compared with that player's own usual
+        The decoy weight and the times come from real solves, each compared with that player's own usual
         time. The score uses only the cards, so it's better at predicting how a day goes for
         everyone than how your own solve will go.
       </p>
