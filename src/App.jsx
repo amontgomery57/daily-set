@@ -223,6 +223,16 @@ function setDiffMask(a, b, c) {
 // split-half reliability of day difficulty ~0.61 at 8+ per half), so most of
 // the "unexplained 84%" above was small-sample noise. Per individual solve,
 // r = 0.21 (~5%). Tier mean z (658 days): -0.49 / -0.09 / +0.17.
+//
+// Dec 2026 check (23,197 solves by 236 players with 20+ solves; day effect =
+// log time vs the player's own surrounding solves; 425 days with 8+ regulars):
+// r = 0.58, or 0.64 on the 188 days with 40+. Tiers play at 0.83x / 1.03x /
+// 1.16x of a player's usual time, and a random 3-star day beats a random
+// 1-star day 91% of the time. ~20 other features and a boosted-tree model were
+// tried. The best simple alternative (avgVars + 1.5*sd of SETs per card
+// - 0.3*count of one-difference SETs) reaches r = 0.62 but only moves the
+// 3-star/1-star gap from 39% to 42% while re-rating 15% of past puzzles, so
+// the formula was left alone.
 const RAW_SCORE_MIN = 1.808;  // min raw composite over all real daily puzzles
 const RAW_SCORE_MAX = 3.808;  // max raw composite over all real daily puzzles
 // Cut points on the 0-10 scale. Measured mix (Oct 2026, both the 1,484
@@ -4960,123 +4970,6 @@ function PlayerStatsContent({ player, todayKey, currentName, onBack, onOpenScori
   );
 }
 
-// ===== Difficulty distribution data =====
-// PUZZLE_UNIVERSE is exact; the rest are Monte-Carlo estimates. The set-count
-// distribution comes from an earlier 30M-layout sample (it's formula-
-// independent; a 20M re-check in Oct 2026 agreed to within 0.1 point per bar).
-// The difficulty histogram is for the current (v3) formula: 20,000,000 random
-// 12-card layouts, of which 466,015 had exactly 6 sets (Oct 2026).
-const PUZZLE_UNIVERSE = 70724320184700;   // C(81,12) — every 12-card layout
-const DIST_SAMPLE_N   = 466015;           // sampled valid 6-set puzzles (v3)
-// [setCount, estimated number of layouts with exactly that many sets]
-const SETCOUNT_DIST = [
-  [0, 2284383754579], [1, 10264189941200], [2, 18462798314654],
-  [3, 19278662284918], [4, 12743881263447], [5, 5649119219617],
-  [6, 1652344079862], [7, 330159986441], [8, 48255203662],
-  [9, 8163944027], [10, 2138231947],
-];
-const SIX_SET_POOL = SETCOUNT_DIST[6][1];  // ~1.65 trillion
-// v3 difficulty histogram of the 6-set pool, 0.5-wide bins, split by star tier:
-// [scoreLo, sampled 1-star, sampled 2-star, sampled 3-star]
-const HISTO_BINS = [
-  [0.0, 2223, 0, 0], [0.5, 5891, 0, 0], [1.0, 948, 0, 0], [1.5, 13484, 0, 0],
-  [2.0, 18387, 0, 0], [2.5, 9622, 0, 0], [3.0, 32085, 13932, 0], [3.5, 0, 3671, 0],
-  [4.0, 0, 61686, 0], [4.5, 0, 62718, 0], [5.0, 0, 15805, 0], [5.5, 0, 76889, 0],
-  [6.0, 0, 6584, 0], [6.5, 0, 47572, 7443], [7.0, 0, 0, 40682], [7.5, 0, 0, 3547],
-  [8.0, 0, 0, 27075], [8.5, 0, 0, 7694], [9.0, 0, 0, 5025], [9.5, 0, 0, 3052],
-];
-const binTotal = (b) => b[1] + b[2] + b[3];
-const binEstB = (b) => (binTotal(b) / DIST_SAMPLE_N) * SIX_SET_POOL / 1e9;  // billions
-
-// Build the "sets per random layout" bar chart as a standalone SVG string.
-function buildSetCountSvg() {
-  const W = 700, H = 320, ML = 64, MR = 14, MT = 30, MB = 46;
-  const plotW = W - ML - MR, plotH = H - MT - MB;
-  const yMax = 20;  // trillions
-  const slot = plotW / SETCOUNT_DIST.length;
-  const y = (v) => MT + plotH - (v / yMax) * plotH;
-  const fp = (p) => (p >= 1 ? p.toFixed(1) : p >= 0.1 ? p.toFixed(2) : p.toFixed(3)) + '%';
-  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" `
-        + `style="width:100%;height:auto;display:block" role="img" `
-        + `aria-label="Bar chart: how many sets a random 12-card layout contains. It peaks at 3 sets; layouts with exactly 6 sets — the Daily SET pool — are only about 2.3 percent.">`;
-  for (let g = 0; g <= yMax; g += 5) {
-    const gy = y(g);
-    s += `<line x1="${ML}" y1="${gy}" x2="${W-MR}" y2="${gy}" stroke="#e7e5e4"/>`;
-    s += `<text x="${ML-7}" y="${gy+4}" text-anchor="end" font-size="12" fill="#a8a29e" font-family="Menlo, monospace">${g}T</text>`;
-  }
-  SETCOUNT_DIST.forEach(([k, cnt], i) => {
-    const v = cnt / 1e12;
-    const bx = ML + i*slot + slot*0.16, bw = slot*0.68;
-    const by = y(v), bh = MT + plotH - by, isPool = k === 6;
-    const pct = 100 * cnt / PUZZLE_UNIVERSE;
-    s += `<rect x="${bx}" y="${by}" width="${bw}" height="${Math.max(bh,0)}" fill="${isPool?'#c0392b':'#a8a29e'}" rx="2"/>`;
-    s += `<text x="${bx+bw/2}" y="${MT+plotH+18}" text-anchor="middle" font-size="12" fill="${isPool?'#b91c1c':'#78716c'}" font-weight="${isPool?'700':'400'}" font-family="Menlo, monospace">${k}</text>`;
-    if (bh >= 20) {
-      s += `<text x="${bx+bw/2}" y="${by-5}" text-anchor="middle" font-size="11" fill="#78716c" font-family="Menlo, monospace">${v.toFixed(1)}T</text>`;
-      s += `<text x="${bx+bw/2}" y="${by+bh/2+4}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${isPool?'#fff':'#1c1917'}" font-family="Menlo, monospace">${fp(pct)}</text>`;
-    } else {
-      s += `<text x="${bx+bw/2}" y="${by-5}" text-anchor="middle" font-size="10.5" fill="#78716c" font-family="Menlo, monospace">${fp(pct)}</text>`;
-    }
-  });
-  const sixX = ML + 6*slot + slot*0.5;
-  s += `<text x="${sixX}" y="${MT-13}" text-anchor="middle" font-size="11.5" fill="#b91c1c" font-weight="700">▲ Daily SET pool</text>`;
-  s += `<line x1="${ML}" y1="${MT+plotH}" x2="${W-MR}" y2="${MT+plotH}" stroke="#a8a29e" stroke-width="1.4"/>`;
-  s += `<text x="${ML+plotW/2}" y="${H-6}" text-anchor="middle" font-size="12.5" fill="#57534e" font-weight="600">Number of sets in the layout</text>`;
-  s += `<text x="14" y="${MT+plotH/2}" text-anchor="middle" font-size="12" fill="#57534e" font-weight="600" transform="rotate(-90 14 ${MT+plotH/2})">Est. number of layouts</text>`;
-  return s + '</svg>';
-}
-
-// Build the difficulty histogram (bars stacked by star tier) as an SVG string.
-function buildDiffHistogramSvg() {
-  const W = 700, H = 360, ML = 56, MR = 14, MT = 26, MB = 46;
-  const plotW = W - ML - MR, plotH = H - MT - MB;
-  const yMax = 300;
-  const x = (v) => ML + (v / 10) * plotW;
-  const y = (v) => MT + plotH - (v / yMax) * plotH;
-  const cuts = [SCORE_CUT_EASY, SCORE_CUT_HARD];
-  const colors = DIFFICULTY_ORDER.map((k) => DIFFICULTY_TIERS[k].color);
-  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" `
-        + `style="width:100%;height:auto;display:block" role="img" `
-        + `aria-label="Histogram of difficulty scores across the 1.65 trillion six-set puzzles, coloured by star rating. Most puzzles score between 4 and 7; about 18 percent are 1 star, 62 percent 2 stars and 20 percent 3 stars.">`;
-  for (let g = 0; g <= yMax; g += 50) {
-    const gy = y(g);
-    s += `<line x1="${ML}" y1="${gy}" x2="${W-MR}" y2="${gy}" stroke="#e7e5e4"/>`;
-    s += `<text x="${ML-7}" y="${gy+4}" text-anchor="end" font-size="12" fill="#a8a29e" font-family="Menlo, monospace">${g}B</text>`;
-  }
-  for (const b of HISTO_BINS) {
-    const lo = b[0], bx = x(lo), bw = x(lo + 0.5) - x(lo) - 1.4;
-    const scale = binEstB(b) / Math.max(binTotal(b), 1);
-    let base = 0;
-    for (let t = 0; t < 3; t++) {
-      const v = b[1 + t] * scale;
-      if (v <= 0) continue;
-      s += `<rect x="${bx}" y="${y(base + v)}" width="${bw}" height="${y(base) - y(base + v)}" fill="${colors[t]}"/>`;
-      base += v;
-    }
-    const pct = 100 * binTotal(b) / DIST_SAMPLE_N;
-    const bh = MT + plotH - y(base);
-    if (pct >= 1 && bh >= 18)
-      s += `<text x="${bx+bw/2}" y="${y(base)+bh/2+4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Menlo, monospace">${Math.round(pct)}%</text>`;
-  }
-  for (const t of cuts) {
-    const tx = x(t);
-    s += `<line x1="${tx}" y1="${MT}" x2="${tx}" y2="${MT+plotH}" stroke="#1c1917" stroke-width="1.4" stroke-dasharray="4 3"/>`;
-    s += `<text x="${tx}" y="${MT-6}" text-anchor="middle" font-size="11" fill="#1c1917" font-weight="700" font-family="Menlo, monospace">${t.toFixed(2)}</text>`;
-  }
-  s += `<line x1="${ML}" y1="${MT+plotH}" x2="${W-MR}" y2="${MT+plotH}" stroke="#a8a29e" stroke-width="1.4"/>`;
-  for (let t = 0; t <= 10; t++) {
-    const tx = x(t);
-    s += `<line x1="${tx}" y1="${MT+plotH}" x2="${tx}" y2="${MT+plotH+4}" stroke="#a8a29e"/>`;
-    s += `<text x="${tx}" y="${MT+plotH+17}" text-anchor="middle" font-size="11.5" fill="#a8a29e" font-family="Menlo, monospace">${t}</text>`;
-  }
-  s += `<text x="${ML+plotW/2}" y="${H-6}" text-anchor="middle" font-size="12.5" fill="#57534e" font-weight="600">Difficulty score (0–10)</text>`;
-  s += `<text x="13" y="${MT+plotH/2}" text-anchor="middle" font-size="12" fill="#57534e" font-weight="600" transform="rotate(-90 13 ${MT+plotH/2})">Est. number of puzzles</text>`;
-  return s + '</svg>';
-}
-
-const SETCOUNT_SVG = buildSetCountSvg();
-const DIFF_HISTOGRAM_SVG = buildDiffHistogramSvg();
-
 // ===== Weekly Survivor =====
 // Arcade weekly: build the biggest set-free board from a freshly shuffled
 // deck (random each attempt — a fixed weekly deck would reward memorizing
@@ -5441,317 +5334,61 @@ function HowToContent({ onBack, onPlay }) {
   );
 }
 
+// ===== Difficulty page =====
+// Deliberately one screen: what the stars mean, then the two things behind
+// them. Times come from the Dec 2026 check described above
+// computePuzzleDifficulty, scaled to a player whose usual time is 2:00.
+const DIFFICULTY_TIMES = { easy: 100, medium: 124, hard: 139 };
+const EASY_SET = [1, 2, 3].map((number) => ({ color: 'red', shape: 'oval', shading: 'solid', number }));
+const HARD_SET = [
+  { color: 'red', shape: 'diamond', shading: 'solid', number: 1 },
+  { color: 'green', shape: 'squiggle', shading: 'striped', number: 2 },
+  { color: 'purple', shape: 'oval', shading: 'open', number: 3 },
+];
 function ScoringContent({ onBack }) {
-  const subhead = "text-[11px] uppercase tracking-wider text-stone-500 mb-2 px-1 font-semibold mt-1";
+  const h3 = 'font-semibold text-stone-800 text-lg mb-1 mt-6';
+  const serif = { fontFamily: '"Georgia", serif' };
   return (
-    <main className="flex-1 p-3 max-w-2xl w-full mx-auto">
+    <main className="flex-1 p-3 max-w-md w-full mx-auto">
       <button onClick={onBack}
         className="text-sm text-red-700 hover:text-red-900 font-medium mb-3 inline-flex items-center gap-1">
         ← Back
       </button>
-      <h2 className="text-2xl font-bold text-stone-800 mb-2"
-          style={{ fontFamily: '"Georgia", serif' }}>
-        How difficulty is scored
-      </h2>
-      <p className="text-stone-600 text-sm mb-5 leading-relaxed">
-        Every puzzle gets a score from <strong>structural properties of the
-        12-card layout itself</strong>, not from how long anyone took to solve
-        it. The same layout always gets the same score, so ratings are
-        comparable across days and across players.
+      <h2 className="text-2xl font-bold text-stone-800 mb-1" style={serif}>Difficulty</h2>
+      <p className="text-stone-700 text-[15px]">
+        If you usually take 2:00, expect about:
       </p>
-
-      <div className="bg-white rounded-md border border-stone-300 p-3 mb-2
-                      text-sm text-stone-800 tabular-nums text-center overflow-x-auto"
-           style={{ fontFamily: '"Menlo", monospace' }}>
-        score = ((raw − 1.808) / 2.0) × 10
-      </div>
-      <p className="text-xs text-stone-500 mb-5 text-center leading-relaxed">
-        where <span className="font-mono">raw = avgVars + 0.141 × decoys</span>.{' '}
-        The raw composite spans 1.81–3.81 across every daily puzzle generated so
-        far, so the easiest scores 0 and the hardest 10. The rare puzzle outside
-        that range (about 0.3%) is capped at 0 or 10.
-      </p>
-
-      <section className="mb-4">
-        <h3 className="font-semibold text-stone-800 mb-1"
-            style={{ fontFamily: '"Georgia", serif' }}>
-          avgVars
-          <span className="text-stone-400 font-normal text-sm ml-1">
-            — average varying attributes per set
-          </span>
-        </h3>
-        <p className="text-sm text-stone-700 leading-relaxed">
-          Each set varies in 1–4 of its attributes (color, shape, shading,
-          number). A set with 1 varying attribute looks nearly identical
-          (e.g. three red solid ovals — just the count differs); a set with
-          all 4 varying looks maximally different and is the hardest to spot.
-          Across more than 8,700 solves by regular players, this is by far the
-          strongest structural predictor of how long a puzzle takes, so it
-          carries the most weight.{' '}
-          <strong>Higher = harder.</strong>
-        </p>
-      </section>
-
-      <section className="mb-4">
-        <h3 className="font-semibold text-stone-800 mb-1"
-            style={{ fontFamily: '"Georgia", serif' }}>
-          decoys
-          <span className="text-stone-400 font-normal text-sm ml-1">
-            — cards in zero sets
-          </span>
-        </h3>
-        <p className="text-sm text-stone-700 leading-relaxed">
-          Cards that don't belong to any set still have to be visually
-          evaluated and dismissed — wasted scanning. Decoys do slow people
-          down in our data, but only mildly, which is why they carry a small
-          weight next to avgVars.{' '}
-          <strong>Higher = harder.</strong>
-        </p>
-      </section>
-
-      <h3 className="text-[11px] uppercase tracking-wider text-stone-500 mb-2 px-1 font-semibold">
-        Star ratings
-      </h3>
-      <p className="text-xs text-stone-500 mb-2 leading-relaxed">
-        The 0–10 score is bucketed into three star ratings, cut so that 1★ and
-        3★ are the rarer ends and 2★ is the broad middle. For a regular player
-        whose usual time is about 2:13, the tiers work out to roughly{' '}
-        <strong>1:41 / 2:07 / 2:26</strong>, a spread of about 45% from an easy
-        board to a hard one.
-      </p>
-      <div className="bg-white rounded-md border border-stone-300 divide-y divide-stone-200 mb-5">
-        <div className="px-4 py-1.5 flex items-center gap-3 bg-stone-50
-                        text-[10px] uppercase tracking-wider text-stone-500 font-semibold">
-          <span className="flex-1">Rating</span>
-          <span className="w-24 text-right">Score range</span>
-          <span className="w-16 text-right">Share</span>
-        </div>
-        {[
-          [1, 'Easy', '0.0 – 3.5', '~18%'],
-          [2, 'Medium', '3.5 – 6.7', '~62%'],
-          [3, 'Hard', '6.7 – 10.0', '~20%'],
-        ].map(([stars, label, range, share]) => (
-          <div key={label} className="px-4 py-2.5 flex items-center gap-3">
-            <span className="text-sm flex-1 min-w-0">
-              <span className="text-red-600" style={{ whiteSpace: 'nowrap', letterSpacing: '0.05em' }}>
-                {'★'.repeat(stars)}<span className="text-stone-300">{'★'.repeat(3 - stars)}</span>
-              </span>
-              <span className="ml-1.5">{label}</span>
-            </span>
-            <span className="text-stone-700 tabular-nums text-sm font-medium w-24 text-right flex-shrink-0"
-                  style={{ fontFamily: '"Menlo", monospace' }}>
-              {range}
-            </span>
-            <span className="text-stone-400 tabular-nums text-xs w-16 text-right flex-shrink-0"
-                  style={{ fontFamily: '"Menlo", monospace' }}>
-              {share}
+      <div className="mt-2 border-y border-stone-200 divide-y divide-stone-200">
+        {DIFFICULTY_ORDER.map((level) => (
+          <div key={level} className="flex items-center justify-between py-2.5 px-1 text-[15px]">
+            <DifficultyBadge difficulty={{ level }} showLabel />
+            <span className="font-bold tabular-nums text-stone-800" style={{ fontFamily: '"Menlo", monospace' }}>
+              {formatCompact(DIFFICULTY_TIMES[level])}
             </span>
           </div>
         ))}
       </div>
 
-      <h3 className="text-[11px] uppercase tracking-wider text-stone-500 mb-2 px-1 font-semibold">
-        What this rating can — and can't — tell you
-      </h3>
-      <div className="bg-stone-100 border border-stone-200 rounded-md p-4 text-sm
-                      text-stone-700 leading-relaxed space-y-3 mb-4">
-        <p>
-          Read the stars as <strong>"structural complexity, roughly"</strong>{' '}
-          — not a promise about how your solve will go.
-        </p>
-        <p>
-          The formula was refit in July 2026 against{' '}
-          <strong>1,338 real solves</strong> across 368 puzzle days from this
-          site's own leaderboard — comparing each solve against that player's
-          own baseline, so a fast player's easy day doesn't get mistaken for an
-          easy puzzle. The refit roughly doubled the score's accuracy: its
-          correlation with player-adjusted solve times went from 0.21 to{' '}
-          <strong>0.40</strong>.
-        </p>
-        <p>
-          It has held up since. On 6,400 newer solves the formula never saw, the
-          correlation is <strong>0.37</strong>, and fitting the weights afresh
-          on that data alone gives almost the same balance between the two
-          terms.
-        </p>
-        <p>
-          How much the layout explains depends on what you ask. For{' '}
-          <strong>how hard a day plays across everyone</strong>, quite a lot: on
-          days with 20 or more regular players, the correlation is 0.64, about{' '}
-          <strong>40%</strong> of the day-to-day difference. For{' '}
-          <strong>your own solve</strong>, very little: about 5% of how your time
-          compares with your usual. The rest is everything a structural metric
-          can't see: which set your eye lands on first, focus, luck.
-        </p>
-        <p>
-          That's exactly why there are three buckets and not a precise number.
-          The three ratings do line up in the right order — 1★ days genuinely
-          get solved faster, 3★ days genuinely slower — but it's an average,
-          and 2★ is the big middle where structure says the least. A 2★ puzzle
-          can absolutely fight you harder than a 3★ one. Read the stars as{' '}
-          <strong>a tendency, not a prediction.</strong>
-        </p>
+      <h3 className={h3} style={serif}>What makes a puzzle hard</h3>
+      <p className="text-stone-700 text-[15px] mb-2.5">
+        <strong>SETs that don't look alike.</strong> The more the three cards differ, the harder they are to spot.
+      </p>
+      <div className="grid grid-cols-2 gap-4">
+        {[['Easy to spot', EASY_SET], ['Hard to spot', HARD_SET]].map(([label, cards]) => (
+          <div key={label}>
+            <div className="grid grid-cols-3 gap-1">
+              {cards.map((c, i) => <MiniCard key={i} card={c} />)}
+            </div>
+            <p className="text-xs text-stone-500 mt-1.5 text-center">{label}</p>
+          </div>
+        ))}
       </div>
-
-      <h3 className="text-[11px] uppercase tracking-wider text-stone-500 mb-2 px-1 font-semibold">
-        The puzzle universe
-      </h3>
-      <p className="text-xs text-stone-500 mb-3 leading-relaxed">
-        Difficulty is only defined for layouts that are actually puzzles — the
-        ones with exactly six sets. Here's how narrow that pool is, and how the
-        scores spread across it.
+      <p className="text-stone-700 text-[15px] mt-4">
+        <strong>Cards that aren't in any SET.</strong> They're only there to distract you.
       </p>
 
-      {/* funnel */}
-      <div className="rounded-lg bg-stone-100 border border-stone-300 p-3 text-center">
-        <div className="text-[10px] uppercase tracking-wider font-bold text-stone-500">
-          Every 12-card layout
-        </div>
-        <div className="text-2xl font-bold text-stone-700 tabular-nums mt-0.5"
-             style={{ fontFamily: '"Menlo", monospace' }}>
-          70.72<span className="text-sm font-normal text-stone-400"> trillion</span>
-        </div>
-        <div className="text-[11px] text-stone-500 mt-0.5">
-          C(81,&nbsp;12) = 70,724,320,184,700 — any 12 cards from the deck. Exact.
-        </div>
-      </div>
-      <div className="text-center py-1.5">
-        <div className="text-red-600 text-lg leading-none">▼</div>
-        <div className="inline-block bg-white border border-dashed border-red-400
-                        text-red-800 text-[11px] font-medium px-3 py-1 rounded-full mt-1">
-          keep only layouts with exactly 6 sets — 2.33% qualify
-        </div>
-      </div>
-      <div className="rounded-lg bg-red-50 border-2 border-red-200 p-3 text-center mx-auto"
-           style={{ maxWidth: '80%' }}>
-        <div className="text-[10px] uppercase tracking-wider font-bold text-red-800">
-          The Daily SET pool
-        </div>
-        <div className="text-2xl font-bold text-red-700 tabular-nums mt-0.5"
-             style={{ fontFamily: '"Menlo", monospace' }}>
-          ~1.65<span className="text-sm font-normal text-red-400"> trillion</span>
-        </div>
-        <div className="text-[11px] text-red-800 mt-0.5">
-          the 6-set layouts — what every daily puzzle is drawn from
-        </div>
-      </div>
-      <p className="text-xs text-stone-500 leading-relaxed mt-3 mb-5">
-        Only about 2.33% of random 12-card layouts contain exactly 6 sets — but
-        the deck is so large that this is still roughly 1.65 trillion distinct
-        puzzles.
-      </p>
-
-      {/* set-count chart */}
-      <h4 className={subhead}>Sets per random layout</h4>
-      <div className="bg-white rounded-md border border-stone-200 p-2 mb-1">
-        <div className="overflow-x-auto">
-          <div style={{ minWidth: '540px' }}
-               dangerouslySetInnerHTML={{ __html: SETCOUNT_SVG }} />
-        </div>
-      </div>
-      <p className="text-xs text-stone-500 mb-5 leading-relaxed">
-        Deal 12 random cards and count the sets. Most layouts have 2–4. The red
-        bar — exactly 6 sets — is the only one Daily SET keeps; every other bar
-        is discarded.
-      </p>
-
-      {/* difficulty histogram */}
-      <h4 className={subhead}>Difficulty across the puzzle pool</h4>
-      <div className="bg-white rounded-md border border-stone-200 p-2 mb-1">
-        <div className="overflow-x-auto">
-          <div style={{ minWidth: '540px' }}
-               dangerouslySetInnerHTML={{ __html: DIFF_HISTOGRAM_SVG }} />
-        </div>
-        <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mt-1.5 px-1">
-          {DIFFICULTY_ORDER.map((key) => {
-            const t = DIFFICULTY_TIERS[key];
-            return (
-              <span key={key}
-                    className="inline-flex items-center gap-1 text-[10px] text-stone-500">
-                <span style={{ width: '10px', height: '10px', borderRadius: '2px',
-                               background: t.color, display: 'inline-block' }} />
-                {'★'.repeat(t.stars)} {t.label}
-              </span>
-            );
-          })}
-          <span className="inline-flex items-center gap-1 text-[10px] text-stone-500">
-            <span style={{ width: '14px', height: '0', borderTop: '2px dashed #1c1917',
-                           display: 'inline-block' }} />
-            star cuts ({SCORE_CUT_EASY} / {SCORE_CUT_HARD})
-          </span>
-        </div>
-      </div>
-      <p className="text-xs text-stone-500 mb-5 leading-relaxed">
-        The ~1.65 trillion puzzles, scored with the current formula and binned,
-        colored by star rating. The dashed lines are the 1★/2★ and 2★/3★ cuts;
-        the figure inside each bar is that bin's share of the pool. The score
-        moves in small steps (a set varies in a whole number of attributes, and
-        decoys are whole cards), so neighboring bins can differ a lot. The bulk
-        sits in the middle, which is why 2★ is the broad "typical" bucket and
-        the stars only call out the rarer ends.
-      </p>
-
-      {/* raw bin table */}
-      <h4 className={subhead}>Raw bin data</h4>
-      <div className="bg-white rounded-md border border-stone-200 overflow-hidden mb-1">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-stone-100">
-              <tr>
-                <th className="px-3 py-2 text-left font-semibold text-stone-600">Score bin</th>
-                <th className="px-3 py-2 text-right font-semibold text-stone-600">Sampled</th>
-                <th className="px-3 py-2 text-right font-semibold text-stone-600">Est. in pool</th>
-                <th className="px-3 py-2 text-right font-semibold text-stone-600">Share</th>
-              </tr>
-            </thead>
-            <tbody>
-              {HISTO_BINS.map((b, i) => [b[0], binTotal(b), binEstB(b)]).map(([lo, samp, est], i) => (
-                <tr key={lo} className={i % 2 === 0 ? 'bg-white' : 'bg-stone-50'}>
-                  <td className="px-3 py-1.5 text-stone-700 whitespace-nowrap">
-                    {lo.toFixed(1)} – {(lo + 0.5).toFixed(1)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-stone-700"
-                      style={{ fontFamily: '"Menlo", monospace' }}>
-                    {samp.toLocaleString()}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-stone-700"
-                      style={{ fontFamily: '"Menlo", monospace' }}>
-                    {est.toFixed(2)} B
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-stone-700"
-                      style={{ fontFamily: '"Menlo", monospace' }}>
-                    {(100 * samp / DIST_SAMPLE_N).toFixed(2)}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <p className="text-xs text-stone-500 mb-5 leading-relaxed">
-        Score percentiles across the pool: p10&nbsp;2.6 · p25&nbsp;4.2 ·
-        p50&nbsp;5.1 · p75&nbsp;6.7 · p90&nbsp;7.5. Mean 5.3, standard
-        deviation 1.9.
-      </p>
-
-      {/* method */}
-      <h4 className={subhead}>Method</h4>
-      <p className="text-xs text-stone-500 leading-relaxed mb-5">
-        The 70.72-trillion figure is exact — it is C(81,&nbsp;12). Everything
-        else is estimated by sampling random 12-card layouts and counting the
-        sets in each. About 2.33% had exactly 6 sets, which scaled up by
-        C(81,&nbsp;12) gives ~1.65 trillion puzzles. The current difficulty
-        score was then computed for 466,015 sampled 6-set puzzles (from 20
-        million random layouts, October 2026). Daily puzzles are drawn from
-        this same pool at random, and the 1,484 generated so far split across
-        the stars in the same proportions. A "layout" /
-        "puzzle" is an unordered set of 12 cards; layouts related by SET's
-        symmetries are not deduplicated.
-      </p>
-
-      <p className="text-xs text-stone-500 italic leading-relaxed">
-        Last checked against solve data in October 2026. The coefficients and
-        star cut points will be re-fit periodically as more data accumulates.
+      <p className="text-sm text-stone-500 mt-6 pt-3 border-t border-stone-200">
+        The stars are set from the cards before anyone plays, so your own time can go either way.
       </p>
     </main>
   );
