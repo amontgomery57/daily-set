@@ -1831,8 +1831,12 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
   );
 }
 
-// ===== Leaderboard =====
-function Leaderboard({ results, currentName, onPlayerClick }) {
+// ===== Finish-screen leaderboard =====
+// Short version of the day's board: podium, 4th-10th, and the player's own
+// spot with the people either side of it. Small groups are listed in full.
+const FINISH_TOP = 10;
+const FINISH_SHOW_ALL = 15;
+function FinishBoard({ results, currentName, onPlayerClick, onOpenLeaderboard, fullLabel }) {
   const entries = Object.entries(results).sort((a, b) => a[1].time - b[1].time);
   if (entries.length === 0) {
     return (
@@ -1841,35 +1845,44 @@ function Leaderboard({ results, currentName, onPlayerClick }) {
       </div>
     );
   }
+  const me = entries.findIndex(([n]) => n === currentName);
+  const topEnd = entries.length <= FINISH_SHOW_ALL ? entries.length : FINISH_TOP;
+  const nearFrom = Math.max(topEnd, me - 1);
+  const near = me >= topEnd ? entries.slice(nearFrom, me + 2) : [];
+  const row = ([n, res], i) => {
+    const isMe = n === currentName;
+    return (
+      <button key={n} onClick={() => onPlayerClick(n)}
+        className={`w-full flex items-center px-2.5 py-[3px] border-b border-stone-100 text-left text-[12.5px]
+                   ${isMe ? 'bg-red-50 hover:bg-red-100' : 'hover:bg-stone-50'}`}>
+        <span className="w-7 flex-shrink-0 text-stone-400 tabular-nums text-[10.5px]">{i + 1}</span>
+        <span className={`flex-1 min-w-0 truncate font-semibold ${isMe ? 'text-red-800' : 'text-stone-800'}`}>
+          {cleanName(n)}{isMe && <span className="text-stone-400 font-normal text-[10.5px]"> (you)</span>}
+        </span>
+        <span className={`flex-shrink-0 tabular-nums text-[12px] ${isMe ? 'text-red-700 font-bold' : 'text-stone-700'}`}
+              style={{ fontFamily: '"Menlo", monospace' }}>{formatMmSs(res.time)}</span>
+      </button>
+    );
+  };
   return (
-    <div className="space-y-1.5">
-      {entries.map(([n, r], i) => {
-        const isMe = n === currentName;
-        const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : null;
-        const NameTag = onPlayerClick ? 'button' : 'span';
-        return (
-          <div key={n}
-               className={`flex items-center justify-between px-3 py-2 rounded-md
-                          ${isMe ? 'bg-red-50 border border-red-200' : 'bg-stone-50'}`}>
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base w-5 inline-block text-center">
-                {medal || <span className="text-stone-400 text-sm">{i + 1}</span>}
-              </span>
-              <NameTag
-                onClick={onPlayerClick ? () => onPlayerClick(n) : undefined}
-                className={`text-sm font-medium truncate text-left
-                           ${isMe ? 'text-red-800' : 'text-stone-800'}
-                           ${onPlayerClick ? 'hover:underline underline-offset-2 cursor-pointer' : ''}`}>
-                {n}{isMe && <span className="text-stone-400 font-normal"> (you)</span>}
-              </NameTag>
-            </div>
-            <span className="font-mono text-sm tabular-nums text-stone-700 ml-2 flex-shrink-0"
-                  style={{ fontFamily: '"Menlo", monospace' }}>
-              {formatMmSs(r.time)}
-            </span>
-          </div>
-        );
-      })}
+    <div className="border border-stone-200 rounded-md overflow-hidden">
+      <Podium currentName={currentName} onPlayerClick={onPlayerClick}
+        items={entries.slice(0, 3).map(([n, res]) => ({ name: n, value: formatMmSs(res.time) }))} />
+      {entries.slice(3, topEnd).map((e, k) => row(e, k + 3))}
+      {near.length > 0 && (
+        <>
+          {nearFrom > topEnd && (
+            <div className="text-center text-stone-400 text-[11px] leading-none py-1 border-b border-stone-100" aria-hidden="true">···</div>
+          )}
+          {near.map((e, k) => row(e, nearFrom + k))}
+        </>
+      )}
+      {onOpenLeaderboard && (
+        <button onClick={onOpenLeaderboard}
+          className="w-full py-2 text-xs font-semibold text-red-700 hover:bg-stone-50">
+          {fullLabel}
+        </button>
+      )}
     </div>
   );
 }
@@ -2290,25 +2303,41 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
       .filter((t) => isFinite(t) && t > 0);
     return times.length >= DAY_MEDIAN_MIN_SOLVES ? { med: computeMedian(times), n: times.length } : null;
   }, [leaderboard]);
-  const replayBtn = (
-    <button onClick={onPractice}
-      className="px-4 py-2 border border-stone-300 hover:bg-stone-50 text-stone-700 rounded-md
-                 text-sm font-medium transition-colors">
-      {practice ? 'Practice again' : 'Replay for practice'}
-    </button>
+  // What to do next, right under the result where people see it.
+  const stepBtn = 'flex-1 min-w-0 h-11 px-2 border border-stone-300 hover:bg-stone-50 text-stone-800 rounded-md text-[13.5px] font-semibold transition-colors';
+  const nextSteps = (
+    <>
+      <div className={`flex gap-2 ${practice ? 'mt-4' : 'mt-2'}`}>
+        <button onClick={onPractice} className={stepBtn}>{practice ? 'Practice again' : 'Replay for practice'}</button>
+        {nextUnplayedDate && (
+          <button onClick={() => onPlayDate(nextUnplayedDate)} className={stepBtn}>Play the archive</button>
+        )}
+      </div>
+      {isPlayingToday ? (
+        <p className="mt-2.5 text-xs text-stone-500">Next puzzle in {formatCountdown(msUntilTomorrow)}</p>
+      ) : (
+        <button onClick={onPlayToday} className="mt-2.5 text-[13px] font-semibold text-red-700 hover:text-red-900">
+          Today's puzzle ›
+        </button>
+      )}
+      {practice && isPlayingToday && (
+        <button onClick={onPlayToday} className="mt-1.5 text-[13px] font-semibold text-red-700 hover:text-red-900">
+          Back to today's result
+        </button>
+      )}
+    </>
   );
   return (
     <main className="flex-1 flex items-start justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-xl shadow-md p-6">
+      <div className="max-w-md w-full bg-white rounded-xl shadow-md p-4">
         <div className="text-center mb-4">
-          <div className="text-5xl mb-1">{practice ? '🎯' : '🏆'}</div>
           <h2 className="text-xl font-bold"
               style={{ fontFamily: '"Georgia", serif' }}>
             {practice ? 'Practice complete!'
                       : isPlayingToday ? "You finished today's puzzle!"
                       : "Puzzle complete!"}
           </h2>
-          <p className="text-4xl font-mono font-bold text-red-700 mt-2 tabular-nums"
+          <p className="text-4xl font-mono font-bold text-red-700 mt-1 tabular-nums"
              style={{ fontFamily: '"Menlo", monospace' }}>
             {formatMmSs(result.time)}
           </p>
@@ -2330,38 +2359,15 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
             </p>
           )}
           {difficulty && (
-            <div className="mt-3 flex flex-col items-center gap-1">
-              <div className="inline-flex items-baseline gap-1.5 px-3 py-1
-                              bg-stone-100 rounded-full text-sm">
-                <span className="text-stone-500 text-xs uppercase tracking-wider font-semibold">
-                  Difficulty
-                </span>
-                <DifficultyBadge difficulty={difficulty} showLabel />
-              </div>
-              {onOpenScoring && (
-                <button onClick={onOpenScoring}
-                  className="text-xs text-red-700 hover:text-red-900
-                             underline underline-offset-2 font-medium
-                             transition-colors mt-1">
-                  How is difficulty calculated? →
-                </button>
-              )}
-            </div>
+            <button onClick={onOpenScoring} title="How difficulty is scored"
+              className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-stone-500 hover:text-stone-800">
+              Difficulty <DifficultyBadge difficulty={difficulty} showLabel />
+              <span className="text-red-700" aria-hidden="true">›</span>
+            </button>
           )}
           {!practice && <ShareResultButton dateKey={dateKey} time={result.time} name={name} isToday={isPlayingToday} />}
+          {nextSteps}
         </div>
-
-        {!practice && onCreateAccount && (
-          <div className="mb-4 p-3 rounded-lg bg-stone-50 border border-stone-200 text-center">
-            <p className="text-[13px] text-stone-600 leading-snug">
-              Want to play as <strong>{cleanName(name)}</strong> on other phones or computers?
-            </p>
-            <button onClick={onCreateAccount}
-              className="mt-2 px-4 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded-md text-sm font-medium">
-              Create an account
-            </button>
-          </div>
-        )}
 
         {!practice && (
         <div className="border-t border-stone-200 pt-4 mb-4">
@@ -2400,59 +2406,27 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
               {refreshing ? 'Refreshing…' : '↻ Refresh'}
             </button>
           </div>
-          <Leaderboard results={shown} currentName={name} onPlayerClick={onPlayerClick} />
-          {group && onOpenLeaderboard && (
-            <button onClick={onOpenLeaderboard}
-              className="block mx-auto mt-2.5 text-xs font-semibold text-red-700 hover:text-red-900">
-              Full {group.name} board ›
-            </button>
-          )}
+          <FinishBoard results={shown} currentName={name} onPlayerClick={onPlayerClick}
+            onOpenLeaderboard={onOpenLeaderboard}
+            fullLabel={group ? `Full ${group.name} board ›` : `All ${Object.keys(shown).length} players ›`} />
         </div>
+        )}
+
+        {!practice && onCreateAccount && (
+          <div className="mb-4 p-3 rounded-lg bg-stone-50 border border-stone-200 text-center">
+            <p className="text-[13px] text-stone-600 leading-snug">
+              Want to play as <strong>{cleanName(name)}</strong> on other phones or computers?
+            </p>
+            <button onClick={onCreateAccount}
+              className="mt-2 px-4 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded-md text-sm font-medium">
+              Create an account
+            </button>
+          </div>
         )}
 
         <PersonalHistoryCard myResults={myResults} thisTime={result.time} thisDateKey={dateKey} />
 
-        <div className="flex flex-col items-center gap-3 mt-4">
-          {isPlayingToday ? (
-            <>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full
-                              bg-stone-100 text-stone-600 text-xs font-medium">
-                <span>⏱</span>
-                <span>Next puzzle in {formatCountdown(msUntilTomorrow)}</span>
-              </div>
-              {nextUnplayedDate && (
-                <button onClick={() => onPlayDate(nextUnplayedDate)}
-                  className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white rounded-md
-                             text-sm font-medium transition-colors">
-                  Play another from the archive →
-                </button>
-              )}
-              {replayBtn}
-              {practice && (
-                <button onClick={onPlayToday} className="text-[13px] font-medium text-red-700 hover:text-red-900">
-                  Back to today's result
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              {nextUnplayedDate && (
-                <button onClick={() => onPlayDate(nextUnplayedDate)}
-                  className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white rounded-md
-                             text-sm font-medium transition-colors">
-                  Play another from the archive →
-                </button>
-              )}
-              <button onClick={onPlayToday}
-                className={`px-4 py-2 rounded-md text-sm font-medium transition-colors
-                           ${nextUnplayedDate
-                             ? 'bg-stone-100 hover:bg-stone-200 text-stone-700'
-                             : 'bg-red-700 hover:bg-red-800 text-white'}`}>
-                Play today's puzzle →
-              </button>
-              {replayBtn}
-            </>
-          )}
+        <div className="text-center mt-4">
           <button onClick={onRename}
             className="text-xs text-stone-400 hover:text-stone-600">
             Playing as <span className="font-medium">{name}</span> · My account
@@ -3835,7 +3809,7 @@ function Podium({ items, currentName, onPlayerClick }) {
 // groups: the player's groups; scope: group id or 'all'. With a group in
 // scope every view (Today, Week, Month, All-time, Earlier days) is the same
 // board restricted to that group's members.
-function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScoring,
+function LeaderboardContent({ todayKey, initialDay, currentName, onPlayerClick, onOpenScoring,
                               groups = [], scope = 'all', onScopeChange, onOpenJoin, onOpenGroup }) {
   const group = groups.find((g) => g.id === scope) || null;
   const memberLower = useMemo(
@@ -3846,7 +3820,7 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
   const scopeKey = group ? `g${group.id}:${group.members.length}` : 'all';
   const [showNotYet, setShowNotYet] = useState(false);
   const [period, setPeriod] = useState('today');   // today | week | month | all
-  const [anchorDay, setAnchorDay] = useState(todayKey);
+  const [anchorDay, setAnchorDay] = useState(initialDay || todayKey);
   const [anchorWeek, setAnchorWeek] = useState(() => mondayOf(todayKey));
   const [anchorMonth, setAnchorMonth] = useState(() => monthStartOf(todayKey));
   const [sortKey, setSortKey] = useState('avg');
@@ -6826,6 +6800,7 @@ export default function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [statsView, setStatsView] = useState('me');        // Stats tab: 'me' | 'everyone'
   const [accountFrom, setAccountFrom] = useState('game');  // where My account's Back goes
+  const [boardDay, setBoardDay] = useState(null);         // day the Leaderboard opens on (null = today)
   const [groupView, setGroupView] = useState(null);       // {id, justCreated}
 
   useEffect(() => {
@@ -7377,6 +7352,7 @@ export default function App() {
       setView('archives');
     } else if (tab === 'leaderboard') {
       setViewingPlayer(null);
+      setBoardDay(null);
       setView('leaderboard');
     } else if (tab === 'stats') {
       setView('stats');
@@ -7522,6 +7498,7 @@ export default function App() {
       {view === 'leaderboard' && (
         <LeaderboardContent
           todayKey={todayKey}
+          initialDay={boardDay}
           currentName={name}
           onPlayerClick={openPlayerStats}
           onOpenScoring={openScoring}
@@ -7665,7 +7642,7 @@ export default function App() {
           groups={groups}
           scope={scope}
           onScopeChange={chooseScope}
-          onOpenLeaderboard={() => handleTabChange('leaderboard')}
+          onOpenLeaderboard={() => { handleTabChange('leaderboard'); setBoardDay(activeDate); window.scrollTo(0, 0); }}
           onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
         />
       )}
