@@ -370,9 +370,10 @@ function formatMmSs1(s) {
 // switch to m:ss with no decimal ("1:17", "6:29"). Keeps every value short.
 function formatCompact(s) {
   if (typeof s !== 'number' || !isFinite(s)) return '—';
-  if (s < 60) return s.toFixed(1);
-  const m = Math.floor(s / 60);
-  const sec = Math.round(s - m * 60);
+  if (s < 59.95) return s.toFixed(1);
+  const whole = Math.round(s);   // round first, so 179.7 reads 3:00, not 2:60
+  const m = Math.floor(whole / 60);
+  const sec = whole % 60;
   return `${m}:${String(sec).padStart(2, '0')}`;
 }
 
@@ -3750,7 +3751,9 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
 // (14 columns) so the columns never move; cells the window can't fill show a
 // dash and populate as the window grows.
 const LB_MIN_PUZZLES = 3;    // finishes needed to qualify on Week/Month/All-time
-const DAYS_PAGE = 14;        // "Earlier days" page size on the Today view
+const DAYS_PAGE = 7;         // "Earlier days" page size on the Today view
+const LB_PAGE = 50;          // players per page on every leaderboard view
+const DAY_PREVIEW = 10;      // players listed when an earlier day is opened
 
 function mondayOf(dateKey) {
   const t = dateKeyToUTC(dateKey);
@@ -3786,6 +3789,49 @@ function ScopeChip({ active, onClick, icon, children }) {
   );
 }
 
+// The top three on a stepped podium: 2nd, 1st, 3rd. items = up to three
+// {name, value, sub}, best first.
+const PODIUM = [
+  { medal: '🥇', step: 36, bg: '#e6bf4f', fg: '#6b4e0a', wash: '#fdf6e3' },
+  { medal: '🥈', step: 26, bg: '#c3c8ce', fg: '#4a5058', wash: '#f6f7f8' },
+  { medal: '🥉', step: 18, bg: '#d3a077', fg: '#6a3d18', wash: '#fbf3ec' },
+];
+function Podium({ items, currentName, onPlayerClick }) {
+  return (
+    <div className="grid grid-cols-3 gap-1.5 items-end px-2 pt-2.5 border-b border-stone-200">
+      {[1, 0, 2].map((i) => {
+        const p = items[i];
+        if (!p) return <span key={i} />;
+        const { medal, step, bg, fg, wash } = PODIUM[i];
+        const first = i === 0;
+        const isMe = p.name === currentName;
+        return (
+          <button key={i} onClick={() => onPlayerClick(p.name)}
+            aria-label={`${ordinal(i + 1)}: ${cleanName(p.name)}, ${p.value}`}
+            className="min-w-0 text-center rounded-t-md overflow-hidden hover:brightness-[0.98]"
+            style={{ background: wash }}>
+            <span className="block px-1 pt-1.5 pb-1.5">
+              <span className={`block leading-none ${first ? 'text-[32px]' : 'text-[25px]'}`} aria-hidden="true">{medal}</span>
+              <span className={`block mt-1 font-bold leading-tight break-words line-clamp-2
+                               ${first ? 'text-[16px]' : 'text-[13.5px]'}
+                               ${isMe ? 'text-red-800' : 'text-stone-900'}`}
+                    style={{ fontFamily: '"Georgia", serif' }}>
+                {cleanName(p.name)}
+                {isMe && <span className="text-stone-400 font-normal text-[11px]"> (you)</span>}
+              </span>
+              <span className={`block mt-0.5 font-bold tabular-nums text-stone-800 ${first ? 'text-[18px]' : 'text-[14px]'}`}
+                    style={{ fontFamily: '"Menlo", monospace' }}>{p.value}</span>
+              {p.sub && <span className="block text-[10px] text-stone-500 tabular-nums">{p.sub}</span>}
+            </span>
+            <span className="flex items-center justify-center font-bold text-[13px] leading-none"
+                  style={{ height: step, background: bg, color: fg }} aria-hidden="true">{i + 1}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // groups: the player's groups; scope: group id or 'all'. With a group in
 // scope every view (Today, Week, Month, All-time, Earlier days) is the same
 // board restricted to that group's members.
@@ -3808,6 +3854,13 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
   const [daysShown, setDaysShown] = useState(DAYS_PAGE);
   const [expandedDays, setExpandedDays] = useState(() => new Set());
   const [showVisitors, setShowVisitors] = useState(false);
+  const [pageState, setPageState] = useState({ key: '', page: 0 });
+  const listRef = useRef(null);
+  const meRowRef = useRef(null);
+  const [jumpToMe, setJumpToMe] = useState(0);
+  useEffect(() => {
+    if (jumpToMe) meRowRef.current?.scrollIntoView({ block: 'center' });
+  }, [jumpToMe]);
 
   // Difficulty badge for the day being viewed under Today (one puzzle, cheap).
   const anchorDifficulty = useMemo(
@@ -3942,6 +3995,30 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
   }, [qualified, isToday, sortKey, sortAsc]);
 
   const winnerTime = rows.length ? rows[0].time : null;
+
+  // ---- paging: any change of window, group or sort goes back to page 1 ----
+  const pageKey = `${period}|${from}|${scopeKey}|${sortKey}|${sortAsc}`;
+  const pageCount = Math.max(1, Math.ceil(rows.length / LB_PAGE));
+  const page = pageState.key === pageKey ? Math.min(pageState.page, pageCount - 1) : 0;
+  const pageStart = page * LB_PAGE;
+  // Today's top three are on the podium, so its list starts at 4th. The wide
+  // tables keep them, since the podium can't show all 14 columns.
+  const listStart = isToday && page === 0 ? 3 : pageStart;
+  const pageRows = rows.slice(listStart, pageStart + LB_PAGE);
+  const goToPage = (n) => {
+    setPageState({ key: pageKey, page: n });
+    listRef.current?.scrollIntoView({ block: 'start' });
+  };
+  const myIndex = rows.findIndex((p) => p.name === currentName);
+  // Medals always go to the best average, whatever column the table is sorted by.
+  const podium = isToday
+    ? rows.slice(0, 3).map((p, i) => ({
+        name: p.name, value: formatCompact(p.time),
+        sub: i === 0 ? 'fastest' : `+${formatCompact(p.time - winnerTime)}`,
+      }))
+    : [...qualified].sort((a, b) => a.avg - b.avg).slice(0, 3).map((p) => ({
+        name: p.name, value: formatCompact(p.avg), sub: `avg of ${p.n}`,
+      }));
   // The all-time crown goes to the best WIN RATE, not the fastest average — a
   // more meaningful "champion" than raw speed. Require a floor of contested
   // days so a 2-for-2 newcomer can't out-crown a season-long regular; among
@@ -3981,7 +4058,17 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
     }
   };
 
-  const medal = (i) => (i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : null);
+  const pager = pageCount > 1 && (
+    <div className="flex items-center justify-between border-t border-stone-200 text-[12px] font-semibold">
+      <button onClick={() => goToPage(page - 1)} disabled={page === 0}
+        className="px-3 py-2.5 text-red-700 hover:bg-stone-50 disabled:text-stone-300">‹ Previous</button>
+      <span className="text-stone-500 font-normal tabular-nums">
+        {pageStart + 1}–{Math.min(pageStart + LB_PAGE, rows.length)} of {rows.length}
+      </span>
+      <button onClick={() => goToPage(page + 1)} disabled={page >= pageCount - 1}
+        className="px-3 py-2.5 text-red-700 hover:bg-stone-50 disabled:text-stone-300">Next ›</button>
+    </div>
+  );
 
   // 14 columns, identical for week / month / all-time.
   const COLS = [
@@ -4074,38 +4161,39 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
       </div>
 
       <div className="bg-white rounded-md shadow-sm overflow-hidden">
-        {/* leader spotlight, all-time only */}
-        {leader && (
+        {!loading && podium.length > 0 && (
+          <Podium items={podium} currentName={currentName} onPlayerClick={onPlayerClick} />
+        )}
+
+        {/* best win rate, all-time only */}
+        {!loading && leader && (
           <button onClick={() => onPlayerClick(leader.name)}
-            className="w-full flex items-center gap-3 text-left px-3 py-3 border-b border-stone-200
-                       transition-colors hover:brightness-[0.99]"
-            style={{ background: 'linear-gradient(100deg, #fdf6e3, #ffffff 78%)' }}>
-            <span className="text-2xl flex-shrink-0" aria-hidden="true">👑</span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-lg font-bold text-stone-900 truncate"
-                    style={{ fontFamily: '"Georgia", serif' }}>
-                {cleanName(leader.name)}
-                {leader.name === currentName && (
-                  <span className="text-stone-400 font-normal text-sm"> (you)</span>
-                )}
-              </span>
-              <span className="block text-[11.5px] text-stone-600 truncate">
-                {leader.wins} {leader.wins === 1 ? 'win' : 'wins'} in {leader.contested} contested
-                {' · '}avg {formatCompact(leader.avg)}
-              </span>
+            className="w-full flex items-center gap-2 text-left px-2.5 py-1.5 border-b border-stone-200
+                       text-[12px] hover:bg-stone-50">
+            <span aria-hidden="true">👑</span>
+            <span className="flex-1 min-w-0 truncate text-stone-500">
+              <span className="font-semibold text-stone-800">{cleanName(leader.name)}</span>
+              {' · '}{leader.wins} {leader.wins === 1 ? 'win' : 'wins'} in {leader.contested}
             </span>
-            <span className="text-right flex-shrink-0">
-              <span className="block text-xl font-bold tabular-nums"
-                    style={{ fontFamily: '"Menlo", monospace', color: '#b08a24' }}>
+            <span className="flex-shrink-0 text-stone-500">
+              <span className="font-bold tabular-nums" style={{ fontFamily: '"Menlo", monospace', color: '#94721a' }}>
                 {leader.winPct}%
-              </span>
-              <span className="block text-[9px] uppercase tracking-wider text-stone-400 font-semibold">
-                win rate
-              </span>
+              </span> win rate
             </span>
           </button>
         )}
 
+        {/* your place, when it's further down than the first screen */}
+        {!loading && myIndex >= 10 && (
+          <button onClick={() => { setPageState({ key: pageKey, page: Math.floor(myIndex / LB_PAGE) }); setJumpToMe((n) => n + 1); }}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 bg-red-50 hover:bg-red-100
+                       border-b border-stone-200 text-[12px] text-red-800">
+            <span><span className="font-bold">You: {ordinal(myIndex + 1)}</span> of {rows.length}</span>
+            <span className="font-semibold">Show my row ›</span>
+          </button>
+        )}
+
+        <div ref={listRef} />
         {loading ? (
           <div className="py-10 text-center text-stone-400 text-sm">Loading…</div>
         ) : rows.length === 0 ? (
@@ -4113,7 +4201,7 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
             {isToday ? (group ? 'No one in this group has finished this puzzle yet.' : 'Nobody has finished this puzzle yet.')
                      : `No one reached ${LB_MIN_PUZZLES} puzzles in this window.`}
           </div>
-        ) : isToday ? (
+        ) : isToday ? pageRows.length > 0 && (
           /* ---------- TODAY: time + gap to winner ---------- */
           <table className="w-full table-fixed border-collapse">
             <colgroup>
@@ -4121,38 +4209,38 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
             </colgroup>
             <thead>
               <tr>
-                <th className="px-1 pl-2.5 py-2 bg-stone-50 border-b border-stone-200 text-left
+                <th className="px-1 pl-2.5 py-1 bg-stone-50 border-b border-stone-200 text-left
                                text-[10px] uppercase tracking-tight font-bold text-stone-400">Player</th>
-                <th className="px-1 py-2 bg-stone-50 border-b border-stone-200 text-right
+                <th className="px-1 py-1 bg-stone-50 border-b border-stone-200 text-right
                                text-[10px] uppercase tracking-tight font-bold text-stone-400">Time</th>
-                <th className="px-1 pr-2.5 py-2 bg-stone-50 border-b border-stone-200 text-right
+                <th className="px-1 pr-2.5 py-1 bg-stone-50 border-b border-stone-200 text-right
                                text-[10px] uppercase tracking-tight font-bold text-stone-400">Behind</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((p, i) => {
+              {pageRows.map((p, k) => {
+                const i = listStart + k;
                 const isMe = p.name === currentName;
                 return (
-                  <tr key={p.name} onClick={() => onPlayerClick(p.name)}
+                  <tr key={p.name} ref={isMe ? meRowRef : null} onClick={() => onPlayerClick(p.name)}
                       className={`cursor-pointer transition-colors
                                  ${isMe ? 'bg-red-50 hover:bg-red-100' : 'hover:bg-stone-50'}`}>
-                    <td className={`px-1 pl-2.5 py-2 border-b border-stone-100 text-[12.5px] font-semibold
+                    <td className={`px-1 pl-2.5 py-[3px] border-b border-stone-100 text-[12.5px] font-semibold
                                    whitespace-nowrap overflow-hidden text-ellipsis
-                                   ${isMe ? 'text-red-800' : i === 0 ? 'text-amber-700' : 'text-stone-800'}`}>
-                      <span className="inline-block w-3.5 text-stone-400 font-normal text-[10.5px]">{i + 1}</span>
-                      {medal(i) && <span className="mr-0.5">{medal(i)}</span>}
+                                   ${isMe ? 'text-red-800' : 'text-stone-800'}`}>
+                      <span className="inline-block w-7 text-stone-400 font-normal tabular-nums text-[10.5px]">{i + 1}</span>
                       {cleanName(p.name)}
                       {isMe && <span className="text-stone-400 font-normal text-[10.5px]"> (you)</span>}
                     </td>
-                    <td className={`px-1 py-2 text-right border-b border-stone-100 tabular-nums text-[12px]
+                    <td className={`px-1 py-[3px] text-right border-b border-stone-100 tabular-nums text-[12px]
                                    font-bold ${isMe ? 'text-red-700' : 'text-stone-800'}`}
                         style={{ fontFamily: '"Menlo", monospace' }}>
                       {formatCompact(p.time)}
                     </td>
-                    <td className="px-1 pr-2.5 py-2 text-right border-b border-stone-100 tabular-nums
+                    <td className="px-1 pr-2.5 py-[3px] text-right border-b border-stone-100 tabular-nums
                                    text-[12px] text-stone-500"
                         style={{ fontFamily: '"Menlo", monospace' }}>
-                      {i === 0 ? '—' : `+${formatCompact(p.time - winnerTime)}`}
+                      {`+${formatCompact(p.time - winnerTime)}`}
                     </td>
                   </tr>
                 );
@@ -4176,7 +4264,7 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                             if (sortKey === k) setSortAsc((v) => !v);
                             else { setSortKey(k); setSortAsc(k !== 'n' && k !== 'winPct'); }
                           }}
-                          className={`py-2 border-b border-stone-200 text-[9.5px] uppercase tracking-tight
+                          className={`py-1.5 border-b border-stone-200 text-[9.5px] uppercase tracking-tight
                                      font-bold whitespace-nowrap select-none
                                      ${isName ? 'text-left pl-2.5 pr-2 sticky left-0 z-30'
                                               : 'text-right px-1 cursor-pointer hover:bg-stone-100'}
@@ -4190,11 +4278,12 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((p, i) => {
+                  {pageRows.map((p, k) => {
+                    const i = listStart + k;
                     const isMe = p.name === currentName;
                     const rowBg = isMe ? '#fef2f2' : '#fff';
                     const cell = (v, extra = '', grp = false) => (
-                      <td className={`px-1 py-2 text-right border-b border-stone-100 tabular-nums
+                      <td className={`px-1 py-[3px] text-right border-b border-stone-100 tabular-nums
                                      text-[12px] ${v == null ? 'text-stone-300' : extra}
                                      ${grp ? 'bg-emerald-50/40' : ''}`}
                           style={{ fontFamily: '"Menlo", monospace' }}>
@@ -4202,22 +4291,22 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                       </td>
                     );
                     return (
-                      <tr key={p.name} onClick={() => onPlayerClick(p.name)}
+                      <tr key={p.name} ref={isMe ? meRowRef : null} onClick={() => onPlayerClick(p.name)}
                           className={`cursor-pointer transition-colors
                                      ${isMe ? 'hover:bg-red-100' : 'hover:bg-stone-50'}`}
                           style={{ background: rowBg }}>
-                        <td className={`pl-2.5 pr-2 py-2 border-b border-stone-100 text-[12.5px] font-semibold
+                        <td className={`pl-2.5 pr-2 py-[3px] border-b border-stone-100 text-[12.5px] font-semibold
                                        whitespace-nowrap sticky left-0 z-20
-                                       ${isMe ? 'text-red-800' : i === 0 ? 'text-amber-700' : 'text-stone-800'}`}
+                                       ${isMe ? 'text-red-800' : 'text-stone-800'}`}
                             style={{ background: rowBg }}>
-                          <span className="inline-block w-3.5 text-stone-400 font-normal text-[10.5px]">{i + 1}</span>
+                          <span className="inline-block w-7 text-stone-400 font-normal tabular-nums text-[10.5px]">{i + 1}</span>
                           {cleanName(p.name)}
                           {isMe && <span className="text-stone-400 font-normal text-[10.5px]"> (you)</span>}
                         </td>
-                        <td className="px-1 py-2 text-right border-b border-stone-100 tabular-nums
+                        <td className="px-1 py-[3px] text-right border-b border-stone-100 tabular-nums
                                        text-stone-400 text-[11.5px]"
                             style={{ fontFamily: '"Menlo", monospace' }}>{p.n}</td>
-                        <td className={`px-1 py-2 text-right border-b border-stone-100 tabular-nums text-[11.5px]
+                        <td className={`px-1 py-[3px] text-right border-b border-stone-100 tabular-nums text-[11.5px]
                                        ${p.winPct == null ? 'text-stone-300'
                                          : p.winPct > 0 ? 'text-stone-700 font-semibold' : 'text-stone-300'}`}
                             style={{ fontFamily: '"Menlo", monospace' }}
@@ -4241,6 +4330,7 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
             <div className="text-[9.5px] text-stone-400 text-right px-2.5 pt-1 italic">
               ← swipe · 14 columns →
             </div>
+            {pager}
             {visitors.length > 0 && (
               <>
                 {showVisitors && visitors
@@ -4274,6 +4364,7 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
           </>
         )}
 
+        {isToday && !loading && pager}
         {isToday && !loading && notYet.length > 0 && (
           <>
             <button onClick={() => setShowNotYet((v) => !v)}
@@ -4347,15 +4438,11 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                        onKeyDown={expandable ? (e) => {
                          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDay(date); }
                        } : undefined}
-                       className={`flex items-center gap-2.5 px-3 py-2.5
+                       className={`flex items-center gap-2.5 px-2.5 py-1.5
                                   ${expandable ? 'cursor-pointer hover:bg-stone-50' : ''}`}>
-                    <div className="flex-shrink-0" style={{ width: '44px' }}>
-                      <div className="text-[8.5px] font-bold text-stone-400 tracking-wider leading-none">
-                        {shortWeekday(date, true)}
-                      </div>
-                      <div className="text-[12px] font-bold text-stone-800 leading-tight">
-                        {formatShortDate(date)}
-                      </div>
+                    <div className="flex-shrink-0 whitespace-nowrap text-[12px] font-bold text-stone-800" style={{ width: '74px' }}>
+                      <span className="inline-block w-7 text-[9px] text-stone-400 tracking-wider">{shortWeekday(date, true)}</span>
+                      {formatShortDate(date)}
                     </div>
                     <div className="flex-1 min-w-0 flex items-center gap-1.5">
                       <span className="flex-shrink-0 text-[12px]" aria-hidden="true">🥇</span>
@@ -4376,7 +4463,7 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                           <DifficultyBadge difficulty={diff} />
                         </button>
                       )}
-                      <span className="text-[10.5px] text-stone-400 tabular-nums w-5 text-right">
+                      <span className="text-[10.5px] text-stone-400 tabular-nums w-6 text-right">
                         {day.n}
                       </span>
                       <span className="text-stone-300 text-[11px] w-2 text-right">
@@ -4385,11 +4472,11 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                     </div>
                   </div>
                   {open && expandable && (
-                    <div className="pb-2.5 pl-[70px] pr-3">
+                    <div className="pb-2 pl-[94px] pr-3">
                       {!entries && (
                         <div className="text-[11px] text-stone-400 py-0.5">Loading…</div>
                       )}
-                      {entries && entries.slice(1).map((e, i) => (
+                      {entries && entries.slice(1, DAY_PREVIEW).map((e, i) => (
                         <div key={e.name} className="flex items-center justify-between py-0.5">
                           <span className="text-[12px] text-stone-600 min-w-0 truncate">
                             <span className="inline-block w-5 text-stone-400">{i + 2}</span>
@@ -4405,6 +4492,12 @@ function LeaderboardContent({ todayKey, currentName, onPlayerClick, onOpenScorin
                           </span>
                         </div>
                       ))}
+                      {entries && entries.length > DAY_PREVIEW && (
+                        <button onClick={() => { setAnchorDay(date); window.scrollTo(0, 0); }}
+                          className="mt-1 text-[11.5px] font-semibold text-red-700 hover:text-red-900">
+                          All {entries.length} players ›
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
