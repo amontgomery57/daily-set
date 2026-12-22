@@ -781,6 +781,13 @@ const Storage = {
     try { return await sbRpc('account_info', { p_name: name, p_secret: Storage.ensureSecret() }); }
     catch { return null; }
   },
+  // The registered spelling of a name this device is signed in to ("eliza" ->
+  // "Eliza"); the name unchanged if it can't be confirmed.
+  async registeredName(name) {
+    const info = await Storage.accountInfo(name);
+    const reg = info?.ok ? info.name : null;
+    return reg && reg.toLowerCase() === String(name).trim().toLowerCase() ? reg : name;
+  },
   async _acct(fn, args) {
     if (!USE_SUPABASE) return 'unavailable';
     try {
@@ -6697,6 +6704,11 @@ export default function App() {
       }
       setNameState(n);
       setLoadingName(false);
+      // Devices that signed in with different casing before Dec 22, 2026: fix
+      // the saved name for the next visit (not now, so a puzzle in progress
+      // isn't disturbed).
+      const reg = await Storage.registeredName(n);
+      if (reg !== n && (await Storage.getName()) === n) await Storage.setName(reg);
     })();
   }, []);
 
@@ -7067,7 +7079,11 @@ export default function App() {
     return r;  // 'weak' | 'invalid' | 'unavailable'
   };
 
-  const finishSignIn = async (n, res) => {
+  const finishSignIn = async (typed, res) => {
+    // Names match in any casing at sign-in, but results are stored under the
+    // registered spelling. Signing in as "eliza" must become "Eliza", or the
+    // player sees none of their results and can replay puzzles they've done.
+    const n = res === 'unavailable' ? typed : await Storage.registeredName(typed);
     setAutoPendingName(null);
     setShowReady(false);
     await Storage.setName(n);
