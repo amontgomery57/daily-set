@@ -171,8 +171,16 @@ def posterior(B, V, sp, reg, cols, scale=False):
     return (Z, W, R, base, unit) if scale else (Z, W, R)
 
 
+CAP = 16.0   # soft cap: a gap on one trait can never add more than this (4 units, squared)
+
+
+def soft(q):
+    """The wider the gap on one trait, the less each extra bit counts. Same formula in index.html."""
+    return q / (1 + q / CAP)
+
+
 def dist2(Z, W, w):
     """Expected squared difference between true habits, given what each player's games show."""
-    d = (((Z[:, None] - Z[None]) ** 2 + W[:, None] + W[None]) * w).sum(2)
+    d = (soft((Z[:, None] - Z[None]) ** 2 + W[:, None] + W[None]) * w).sum(2)
     np.fill_diagonal(d, 0)
     return d

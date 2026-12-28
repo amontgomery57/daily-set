@@ -20,7 +20,7 @@ def score(D, seed=0):
     # one shared set of plausible habits per player per draw
     S = Z + np.sqrt(W) * rng.standard_normal((DRAWS, *Z.shape))
     for i in range(T):
-        q = to(np.sqrt((((S[:, i][:, None] - S) ** 2) * w).sum(2)))
+        q = to(np.sqrt((soft((S[:, i][:, None] - S) ** 2) * w).sum(2)))
         lo[i], hi[i] = np.percentile(q, [10, 90], 0)
     M = to(d); lo, hi = np.minimum(lo, M), np.maximum(hi, M)
     for a in (M, lo, hi): np.fill_diagonal(a, 100)
@@ -28,7 +28,7 @@ def score(D, seed=0):
     pct[~np.isfinite(E[0][:, COLS])] = -1    # nothing recorded for this trait
     med_t = [np.median(np.exp(D.raw[D.p == q, 5])) for q in order]
     k = len(reg); iu = np.triu_indices(k, 1)
-    part = (((Z[:k, None] - Z[None, :k]) ** 2 + W[:k, None] + W[None, :k]) * w)[iu]
+    part = (soft((Z[:k, None] - Z[None, :k]) ** 2 + W[:k, None] + W[None, :k]) * w)[iu]
     share = (part / part.sum(1, keepdims=True)).mean(0)      # usual part of the gap between two regulars
     speed = [np.corrcoef(Z[R0, j], E[2][R0])[0, 1] for j in range(len(COLS))]
     return dict(base=base, unit=unit, share=share, speed=speed, order=order, reg=len(reg), n=n[order], M=M, lo=lo, hi=hi, pct=pct, med=med_t, Z=Z, W=W, w=w, d50=med)
@@ -40,5 +40,5 @@ if __name__ == '__main__':
     json.dump(dict(ids=D.ids[r['order']].tolist(), regulars=r['reg'], games=I(r['n']), med=I(np.array(r['med'])),
                    pct=I(r['pct']), M=I(r['M']), lo=I(r['lo']), hi=I(r['hi']),
                    z=np.round(r['Z'], 2).tolist(), v=np.round(r['W'], 3).tolist(),
-                   **{k: np.round(r[k], 4).tolist() for k in ('w', 'base', 'unit', 'share', 'speed')}), open(sys.argv[3], 'w'), separators=(',', ':'))
+                   **{k: np.round(r[k], 4).tolist() for k in ('w', 'base', 'unit', 'share', 'speed')}, cap=CAP), open(sys.argv[3], 'w'), separators=(',', ':'))
     print('players', len(r['order']), 'regulars', r['reg'], 'top pair', np.sort(r['M'][r['M'] < 100])[-1].round(1))

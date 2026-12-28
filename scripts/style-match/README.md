@@ -20,6 +20,7 @@ How it works:
 - **Search habits (13):** a choice model of which set is taken from those still on the board.
 - **Rhythm (2) and mistakes (4):** adjusted for the puzzle and for the player's usual speed.
 - Each number is shrunk toward the typical regular by how noisy it is, then weighted by how reliable it is.
+- A soft cap (`CAP`) keeps one extreme trait from swinging a whole match.
 - The score uses the expected squared distance, so players with few games are not pushed low. 50% = the median pair of players with 60+ games.
 
 Gotchas:
