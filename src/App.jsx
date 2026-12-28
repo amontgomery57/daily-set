@@ -2320,7 +2320,7 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
       <div className={`flex gap-2 ${practice ? 'mt-4' : 'mt-2'}`}>
         <button onClick={onPractice} className={stepBtn}>{practice ? 'Practice again' : 'Replay for practice'}</button>
         {nextUnplayedDate && (
-          <button onClick={() => onPlayDate(nextUnplayedDate)} className={stepBtn}>Play the archive</button>
+          <button onClick={() => onPlayDate(nextUnplayedDate)} className={stepBtn}>{isPlayingToday ? 'Play the archive' : 'Next archive puzzle'}</button>
         )}
       </div>
       {isPlayingToday ? (
@@ -7082,6 +7082,19 @@ export default function App() {
     return null;  // unbroken 400-day streak — nothing recent to suggest
   }, [todayKey, myResults]);
 
+  // On an archived puzzle, "next" means the next unplayed day after this one,
+  // so players can work through the archive in order (player feedback). Falls
+  // back to the most recent unplayed day once there's nothing later to play.
+  const nextArchiveDate = useMemo(() => {
+    if (isPlayingToday) return nextUnplayedDate;
+    let cursor = utcDateKey(new Date(dateKeyToUTC(activeDate) + 86400000));
+    for (let i = 0; i < 400 && cursor < todayKey; i++) {
+      if (!myResults[cursor]) return cursor;
+      cursor = utcDateKey(new Date(dateKeyToUTC(cursor) + 86400000));
+    }
+    return nextUnplayedDate;
+  }, [isPlayingToday, activeDate, todayKey, myResults, nextUnplayedDate]);
+
   // === Render ===
   if (loadingName) {
     return (
@@ -7311,8 +7324,8 @@ export default function App() {
           myResults={myResults}
           onPlayToday={() => handleTabChange('game')}
           onPractice={() => startPractice(activeDate)}
-          nextUnplayedDate={nextUnplayedDate}
-          onPlayDate={(date) => { setPracticeMode(false); setPlayingDate(date); setView('game'); }}
+          nextUnplayedDate={nextArchiveDate}
+          onPlayDate={(date) => { setPracticeMode(false); setPlayingDate(date); setView('game'); window.scrollTo(0, 0); }}
           onPlayerClick={openPlayerStats}
           onRefresh={refreshLeaderboard}
           refreshing={refreshing}
