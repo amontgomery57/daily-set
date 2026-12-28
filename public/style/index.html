@@ -27,6 +27,17 @@ button{cursor:pointer}button:hover{background:var(--head)}:focus-visible{outline
 <p id="msg" role="status">Loading players...</p><div id="app" hidden><div class="pick"><label>Player A<select id="pa"></select></label><label>Player B<select id="pb"></select></label><button id="swap">Swap</button><button id="best">Best match for A</button></div>
 <div class="res"><div><div id="big"></div><div id="rng" class="m"></div><div class="sc"><i id="sr"></i><b id="sp"></b><span style="left:4px;transform:none">0</span><span style="left:50%">50, typical pair</span><span style="left:auto;right:0;transform:none">100</span></div><p id="say"></p></div>
 <div><div class="key" id="key"></div><div id="traits"></div><div class="t ax"><span></span><div><span>Less than others</span><span>More</span></div></div></div></div>
+<style>.dp{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}.dp label{font-size:13px;color:var(--mut);flex:1 1 170px;max-width:260px}.dp select{display:block;width:100%;margin-top:3px}.dp button:disabled{opacity:.4;cursor:default}
+.dg{display:grid;grid-template-columns:230px 1fr;gap:28px;border-top:1px solid var(--line);padding-top:16px}#dbig{font-size:44px;line-height:1.1;font-weight:700}
+#ord{table-layout:fixed}#ord th:first-child,#ord td:first-child{width:30px;text-align:left}#ord th,#ord td{text-align:left}#ord tr.eq td{background:var(--head)}#ord td>div{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;max-width:210px}#ord small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
+.cd{aspect-ratio:4/3;background:#fff;border:1px solid #c4c4c4;border-radius:3px;display:flex;align-items:center;justify-content:center;gap:4%;overflow:hidden}.cd svg{height:70%;aspect-ratio:1/2;flex:none}
+@media(max-width:760px){.dg{grid-template-columns:1fr;gap:12px}}</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="stripes"></defs></svg>
+<h2>Same puzzle</h2><p class="m" id="dmsg" role="status"></p>
+<div id="day" hidden><div class="dp"><label>Puzzle<select id="dsel"></select></label><button id="older">Older</button><button id="newer">Newer</button></div>
+<div class="dg"><div><div id="dbig"></div><p id="dsay"></p></div><p id="lock" hidden></p>
+<table id="ord"><thead><tr><th></th><th id="oa"></th><th id="ob"></th></tr></thead><tbody id="orows"></tbody></table></div>
+<div class="two"><section><h2>Most alike days</h2><table><thead><tr><th class="l">Puzzle</th><th>Match</th></tr></thead><tbody id="hi"></tbody></table></section><section><h2>Least alike days</h2><table><thead><tr><th class="l">Puzzle</th><th>Match</th></tr></thead><tbody id="low"></tbody></table></section></div></div>
 <style>.two{display:grid;grid-template-columns:1fr 1fr;gap:0 36px}@media(max-width:760px){.two{grid-template-columns:1fr}}.ck{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}.ck input{width:18px;height:18px;accent-color:var(--a)}tr.on td{background:var(--head)}#more{margin-top:10px}#list td:nth-child(3){white-space:nowrap}</style>
 <h2 id="lt"></h2><p class="m">Select a name to compare. The range is where the match would likely fall (80% of the time) given how many games each has played.</p><label class="ck"><input type="checkbox" id="few" checked> Include players with 30 to 59 games*</label>
 <table><thead><tr><th class="l">Player</th><th>Match</th><th>Range</th><th>Games</th><th>Median time</th></tr></thead><tbody id="list"></tbody></table><button id="more"></button>
@@ -39,7 +50,8 @@ button{cursor:pointer}button:hover{background:var(--head)}:focus-visible{outline
 <p><b>Players marked * are rougher.</b> In a test that cut well-measured players down to 32 games, their match scores came out about 5 points too low on average. Compare those players' matches with each other, not with the regulars' percentages.</p>
 <p><b>Which games count.</b> The site began recording the order of finds in June 2026, so earlier games can't be used.</p>
 <p><b>A high match does not mean the same person.</b> It only says two names search alike.</p>
-<p>The score compares the 13 habits charted above. Each is estimated from which set a player took out of those still on the board, so an easy or hard board doesn't tilt it. Habits that are steadier from game to game count more.</p>
+<p><b>Same puzzle is a different number.</b> Everyone finds the same six sets, which make 15 pairs. The match is the share of pairs both players found in the same order. Two random orders average 50%, and two regulars average 58%. One day is mostly luck: it takes about 55 shared puzzles before a pair's average becomes fairly reliable.</p>
+<p>The style score compares the 13 habits charted above. Each is estimated from which set a player took out of those still on the board, so an easy or hard board doesn't tilt it. Habits that are steadier from game to game count more.</p>
 </div></main><script>(async()=>{
 const $=i=>document.getElementById(i);
 // data.json holds no usernames, only a hash of each one. Names come from the live
@@ -69,7 +81,7 @@ try{const s=JSON.parse(localStorage.getItem('daily-set:style-match')||'0');if(s)
 const ord=[...Array(N).keys()].sort((x,y)=>D.names[x].localeCompare(D.names[y]));
 for(const s of['pa','pb'])for(const i of ord){const o=el('option',nm(i));o.value=i;$(s).append(o)}
 const link=(txt,f)=>{const b=el('button',txt,'lk');b.onclick=f;return b};
-const go=(a,b,top)=>{A=a;B=b;draw();if(top)scrollTo({top:0})};
+const go=(a,b,top)=>{A=a;B=b;draw();same();if(top)scrollTo({top:0})};
 function draw(){
  $('pa').value=A;$('pb').value=B;try{localStorage.setItem('daily-set:style-match',JSON.stringify([D.names[A],D.names[B]]))}catch(e){}
  const m=D.M[A][B],l=D.lo[A][B],h=D.hi[A][B],na=nm(A),nb=nm(B);
@@ -82,11 +94,54 @@ function draw(){
  $('list').replaceChildren(...(all?R:R.slice(0,10)).map(j=>{const t=el('tr',null,j===B?'on':''),c=el('td',null,'l');c.append(link(nm(j),()=>go(A,j,true)));t.append(c,el('td',D.M[A][j]+'%'),el('td',D.lo[A][j]+'\u2013'+D.hi[A][j]),el('td',D.games[j].toLocaleString('en-US')),el('td',tm(D.med[j])));return t}));
  $('more').textContent=all?'Show top 10':'Show all '+R.length;
 }
+// Same puzzle: compares the order two players found the six sets of one day's board.
+const API='https://ncujnlnlgzfxurlyfnzk.supabase.co/rest/v1',HD={apikey:KEY,Authorization:'Bearer '+KEY},today=new Date().toISOString().slice(0,10),runs={},boards={};
+const HEX={purple:'#6B2D8C',green:'#1B8B3A',red:'#C9252D'},NTH=['1st','2nd','3rd','4th','5th','6th'];
+$('stripes').innerHTML=Object.entries(HEX).map(([c,h])=>'<pattern id="st-'+c+'" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="#fff"/><line x1="2" y1="0" x2="2" y2="10" stroke="'+h+'" stroke-width="4"/></pattern>').join('');
+const SHP={oval:'<rect x="4" y="8" width="42" height="84" rx="21"',diamond:'<polygon points="25,5 47,50 25,95 3,50"',squiggle:'<path d="M10 12C22 4 36 8 42 18C47 28 32 36 28 46C24 56 42 60 44 72C46 86 32 96 18 92C6 88 4 76 10 66C16 56 24 50 22 40C20 30 6 28 8 18C8 14 9 13 10 12Z"'};
+const card=c=>{const d=el('div',null,'cd'),h=HEX[c.color],f=c.shading==='solid'?h:c.shading==='open'?'#fff':'url(#st-'+c.color+')';d.setAttribute('role','img');d.setAttribute('aria-label',c.number+' '+c.shading+' '+c.color+' '+c.shape);d.innerHTML=('<svg viewBox="0 0 50 100">'+SHP[c.shape]+' fill="'+f+'" stroke="'+h+'" stroke-width="5" stroke-linejoin="round"/></svg>').repeat(c.number);return d};
+const day=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
+const SEL='date,'+[0,1,2,3,4,5].map(k=>'i'+k+':splits->'+k+'->idx,t'+k+':splits->'+k+'->t').join();
+// The API returns at most 1,000 rows at a time, so long histories take several requests.
+const load=n=>runs[n]||(runs[n]=(async()=>{const m=new Map();for(let o=0;;o+=1000){const r=await get(API+'/results?name=eq.'+encodeURIComponent(n)+'&splits=not.is.null&select='+SEL+'&order=date.desc&limit=1000&offset='+o,{headers:HD});for(const x of r){const k=[0,1,2,3,4,5].map(i=>x['i'+i]&&[...x['i'+i]].sort((a,b)=>a-b).join());if(k.every(Boolean)&&new Set(k).size===6)m.set(x.date,{k,t:[0,1,2,3,4,5].map(i=>x['t'+i])})}if(r.length<1000)return m}})().catch(e=>{delete runs[n];throw e}));
+const board=d=>boards[d]||(boards[d]=get(API+'/puzzles?date=eq.'+d+'&select=cards',{headers:HD}).then(r=>r[0].cards).catch(e=>{delete boards[d];throw e}));
+const agree=(x,y)=>{const q=x.map(k=>y.indexOf(k));if(q.includes(-1))return null;let c=0;for(let i=0;i<6;i++)for(let j=i+1;j<6;j++)c+=q[i]<q[j];return c};
+const pc=c=>Math.round(c/15*100);
+let S=[],ra,rb,tick=0,dtick=0,cur,played;
+// Today's find order gives away the answers, so it stays hidden until this device's player has finished.
+const mine=()=>played||(played=(async()=>{let n='';try{n=(localStorage.getItem('daily-set:player-name')||'').trim()}catch(e){}if(!n)return false;const r=await get(API+'/results?name=eq.'+encodeURIComponent(n)+'&date=eq.'+today+'&select=date',{headers:HD});return r.length>0})().catch(()=>{played=null;return false}));
+async function same(){
+ const me=++tick,na=D.names[A],nb=D.names[B];dtick++;$('day').hidden=true;$('dmsg').textContent='Loading shared puzzles...';
+ try{const r=await Promise.all([load(na),load(nb)]);if(me!==tick)return;[ra,rb]=r}catch(e){if(me===tick)$('dmsg').textContent='Could not load the shared puzzles. Refresh to try again.';return}
+ S=[];for(const [d,x] of ra){const y=rb.get(d),c=y&&d<=today?agree(x.k,y.k):null;if(c!==null)S.push([d,c])}
+ S.sort((x,y)=>x[0]<y[0]?1:-1);
+ if(!S.length){$('dmsg').textContent=na+' and '+nb+' have no recorded puzzle in common.';return}
+ const n=S.length;$('dmsg').textContent=na+' and '+nb+' average '+pc(S.reduce((a,x)=>a+x[1],0)/n)+'% over '+n.toLocaleString('en-US')+' shared puzzle'+(n>1?'s':'')+'. Two regulars average 58%.'+(n<55?' With fewer than 55 shared puzzles, this is still a rough number.':'');
+ $('dsel').replaceChildren(...S.map(([d])=>{const o=el('option',day(d));o.value=d;return o}));
+ const past=S.filter(x=>x[0]<today),ex=(id,l)=>$(id).replaceChildren(...l.map(([d,c])=>{const t=el('tr'),q=el('td',null,'l');q.append(link(day(d),()=>{show(d);$('dmsg').scrollIntoView()}));t.append(q,el('td',pc(c)+'%'));return t}));
+ ex('hi',[...past].sort((x,y)=>y[1]-x[1]).slice(0,5));ex('low',[...past].sort((x,y)=>x[1]-y[1]).slice(0,5));
+ $('day').hidden=false;show(S.some(x=>x[0]===cur)?cur:S[0][0]);
+}
+async function show(d){
+ const me=++dtick,i=S.findIndex(x=>x[0]===d),c=S[i][1],x=ra.get(d),y=rb.get(d),na=D.names[A],nb=D.names[B];cur=d;
+ $('dsel').value=d;$('older').disabled=i===S.length-1;$('newer').disabled=i===0;
+ const lock=t=>{$('lock').hidden=!t;$('lock').textContent=t||'';$('ord').hidden=!!t;$('dbig').textContent=t?'':pc(c)+'%';$('dsay').textContent=''};
+ lock('Loading...');
+ if(d===today&&!await mine()){if(me===dtick)lock('Finish today\u2019s puzzle to see this one. The find order gives away the answers.');return}
+ let b;try{b=await board(d)}catch(e){if(me===dtick)lock('Could not load this puzzle. Refresh to try again.');return}
+ if(me!==dtick)return;lock('');
+ const eq=x.k.filter((k,j)=>k===y.k[j]).length;
+ $('dsay').textContent=c===15?'Exact same order. That happens about once in 150 for two regulars.':c+' of 15 pairs in the same order. '+(eq?eq+' set'+(eq>1?'s':'')+' found at the same point (shaded).':'No set found at the same point.');
+ $('oa').textContent=na;$('ob').textContent=nb;
+ const cell=(r,j)=>{const t=el('td'),w=el('div');w.append(...r.k[j].split(',').map(q=>card(b[q])));t.append(w,el('small',tm(Math.round(r.t[j]))));return t};
+ $('orows').replaceChildren(...NTH.map((n,j)=>{const t=el('tr',null,x.k[j]===y.k[j]?'eq':'');t.append(el('td',n),cell(x,j),cell(y,j));return t}));
+}
+$('dsel').onchange=e=>show(e.target.value);$('older').onclick=()=>show(S[S.findIndex(x=>x[0]===cur)+1][0]);$('newer').onclick=()=>show(S[S.findIndex(x=>x[0]===cur)-1][0]);
 $('pa').onchange=e=>{const v=+e.target.value;go(v,v===B?rank(v)[0]:B)};$('pb').onchange=e=>{const v=+e.target.value;v===A?go(rank(v)[0],v):go(A,v)};
 $('swap').onclick=()=>go(B,A);$('best').onclick=()=>go(A,rank(A)[0]);$('few').onchange=e=>{few=e.target.checked;draw()};$('more').onclick=()=>{all=!all;draw()};
 const P=[];for(let i=0;i<R0;i++)for(let j=i+1;j<R0;j++)P.push([D.M[i][j],i,j]);P.sort((x,y)=>y[0]-x[0]);
 $('pairs').append(...P.slice(0,10).map(([m,i,j])=>{const t=el('tr'),c=el('td',null,'l');c.append(link(D.names[i]+' and '+D.names[j],()=>go(i,j,true)));t.append(c,el('td',m+'%'));return t}));
 const U=D.M.slice(0,R0).map((r,i)=>[(r.slice(0,R0).reduce((a,b)=>a+b)-r[i])/(R0-1),i]).sort((x,y)=>x[0]-y[0]);
 $('odd').append(...U.slice(0,10).map(([m,i])=>{const t=el('tr'),c=el('td',null,'l');c.append(link(D.names[i],()=>go(i,rank(i)[0],true)));t.append(c,el('td',Math.round(m)+'%'));return t}));
-draw();
+draw();same();
 })();</script></body></html>
