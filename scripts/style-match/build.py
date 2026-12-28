@@ -13,7 +13,7 @@ def score(D, seed=0):
     order = np.r_[reg[np.argsort(-n[reg], kind='stable')], rough[np.argsort(-n[rough], kind='stable')]]
     idx = np.where(np.isin(D.p, order))[0]; R0 = np.arange(len(reg))
     E = raw_estimates(D, idx, order, choice_prior(D, idx, reg))
-    Z, W, w = posterior(*E, R0, COLS)
+    Z, W, w, base, unit = posterior(*E, R0, COLS, scale=True)
     d = np.sqrt(dist2(Z, W, w)); med = np.median(d[:len(reg), :len(reg)][np.triu_indices(len(reg), 1)])
     to = lambda x: 100 * 2 ** (-x / med)
     rng = np.random.default_rng(seed); T = len(order); lo = np.zeros((T, T)); hi = lo.copy()
@@ -27,12 +27,18 @@ def score(D, seed=0):
     pct = np.array([[(Z[R0, j] < Z[i, j]).mean() * 100 for j in range(len(COLS))] for i in range(T)])
     pct[~np.isfinite(E[0][:, COLS])] = -1    # nothing recorded for this trait
     med_t = [np.median(np.exp(D.raw[D.p == q, 5])) for q in order]
-    return dict(order=order, reg=len(reg), n=n[order], M=M, lo=lo, hi=hi, pct=pct, med=med_t, Z=Z, W=W, w=w, d50=med)
+    k = len(reg); iu = np.triu_indices(k, 1)
+    part = (((Z[:k, None] - Z[None, :k]) ** 2 + W[:k, None] + W[None, :k]) * w)[iu]
+    share = (part / part.sum(1, keepdims=True)).mean(0)      # usual part of the gap between two regulars
+    speed = [np.corrcoef(Z[R0, j], E[2][R0])[0, 1] for j in range(len(COLS))]
+    return dict(base=base, unit=unit, share=share, speed=speed, order=order, reg=len(reg), n=n[order], M=M, lo=lo, hi=hi, pct=pct, med=med_t, Z=Z, W=W, w=w, d50=med)
 
 
 if __name__ == '__main__':
     rows, puz = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
     D = Data(parse(rows, puz)); r = score(D); I = lambda a: np.rint(a).astype(int).tolist()
     json.dump(dict(ids=D.ids[r['order']].tolist(), regulars=r['reg'], games=I(r['n']), med=I(np.array(r['med'])),
-                   pct=I(r['pct']), M=I(r['M']), lo=I(r['lo']), hi=I(r['hi'])), open(sys.argv[3], 'w'), separators=(',', ':'))
+                   pct=I(r['pct']), M=I(r['M']), lo=I(r['lo']), hi=I(r['hi']),
+                   z=np.round(r['Z'], 2).tolist(), v=np.round(r['W'], 3).tolist(),
+                   **{k: np.round(r[k], 4).tolist() for k in ('w', 'base', 'unit', 'share', 'speed')}), open(sys.argv[3], 'w'), separators=(',', ':'))
     print('players', len(r['order']), 'regulars', r['reg'], 'top pair', np.sort(r['M'][r['M'] < 100])[-1].round(1))

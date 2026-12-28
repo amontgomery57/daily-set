@@ -22,11 +22,14 @@ button{cursor:pointer}button:hover{background:var(--head)}:focus-visible{outline
 .sc{position:relative;height:10px;background:var(--head);margin:22px 0 42px}.sc i{position:absolute;top:0;height:10px;background:var(--a);opacity:.35}.sc b{position:absolute;top:-4px;width:3px;height:18px;background:var(--a)}.sc span{position:absolute;top:14px;font-size:13px;color:var(--mut);transform:translateX(-50%);white-space:nowrap}
 .key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;margin-bottom:4px}.key i,.t i{width:12px;height:12px;display:inline-block}.ka{background:var(--a);border-radius:50%}.kb{background:var(--b)}.key i{margin-right:6px}
 .t{display:grid;grid-template-columns:210px 1fr;gap:12px;align-items:center;font-size:14px;border-bottom:1px solid var(--line);min-height:29px}.tr{position:relative;height:28px;margin:0 7px}.tr::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--line)}.tr u{position:absolute;top:13px;height:2px;background:var(--mut);opacity:.5}.tr i{position:absolute;top:8px;margin-left:-6px}
-.th{font-size:13px;font-weight:600;margin:14px 0 2px}.th:first-child{margin-top:4px}.t [hidden]{display:none}.ax{border:0;color:var(--mut);font-size:13px}.ax div{display:flex;justify-content:space-between}
-@media(max-width:760px){.pick{grid-template-columns:1fr 1fr}.res{grid-template-columns:1fr;gap:12px}.t{grid-template-columns:132px 1fr;gap:8px;font-size:13px}}</style>
+.th{font-size:13px;font-weight:600;margin:14px 0 2px}.th:first-child{margin-top:4px}.t [hidden]{display:none}.tb{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:0;text-align:left;font:inherit;font-size:14px;line-height:1.4}.tb:hover{background:var(--head)}.tb .tr{display:block}.tb .nm{display:flex;gap:6px}.tb .nm::before{content:"+";width:9px;flex:none;color:var(--link);text-align:center}.tb[aria-expanded=true] .nm::before{content:"\2212"}.tb[aria-expanded=true]{border-bottom-color:transparent}
+.dt{border-bottom:1px solid var(--line);padding:2px 0 14px 15px;font-size:14px}.dt p{margin:4px 0 8px}.dt table{max-width:520px}.dt td,.dt th{padding:5px 6px}.dt td i{width:12px;height:12px;display:inline-block;margin-right:6px;vertical-align:-1px}
+.sp{position:relative;height:26px;max-width:508px;margin:14px 6px 2px}.sp s{position:absolute;top:5px;width:1px;height:16px;background:var(--ink);opacity:.35}.sp i{position:absolute;top:7px;width:12px;height:12px;margin-left:-6px;outline:2px solid var(--bg)}.spx{display:flex;justify-content:space-between;max-width:520px;color:var(--mut);font-size:13px}
+@media(pointer:coarse){.tb{min-height:44px}}.ax{border:0;color:var(--mut);font-size:13px}.ax div{display:flex;justify-content:space-between}
+@media(max-width:760px){.pick{grid-template-columns:1fr 1fr}.res{grid-template-columns:1fr;gap:12px}.t{grid-template-columns:132px 1fr;gap:8px}.t,.tb{font-size:13px}.dt{padding-left:0}}</style>
 <p id="msg" role="status">Loading players...</p><div id="app" hidden><div class="pick"><label>Player A<select id="pa"></select></label><label>Player B<select id="pb"></select></label><button id="swap">Swap</button><button id="best">Best match for A</button></div>
 <div class="res"><div><div id="big"></div><div id="rng" class="m"></div><div class="sc"><i id="sr"></i><b id="sp"></b><span style="left:4px;transform:none">0</span><span style="left:50%">50, typical pair</span><span style="left:auto;right:0;transform:none">100</span></div><p id="say"></p></div>
-<div><div class="key" id="key"></div><div id="traits"></div><div class="t ax"><span></span><div><span>Less than others</span><span>More</span></div></div></div></div>
+<div><div class="key" id="key"></div><p class="m" style="margin:0 0 4px">Select a trait to see what it means.</p><div id="traits"></div><div class="t ax"><span></span><div><span>Less than others</span><span>More</span></div></div></div></div>
 <style>.dp{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}.dp label{font-size:13px;color:var(--mut);flex:1 1 170px;max-width:260px}.dp select{display:block;width:100%;margin-top:3px}.dp button:disabled{opacity:.4;cursor:default}
 .dg{display:grid;grid-template-columns:230px 1fr;gap:28px;border-top:1px solid var(--line);padding-top:16px}#dbig{font-size:44px;line-height:1.1;font-weight:700}
 #ord{table-layout:fixed}#ord th:first-child,#ord td:first-child{width:30px;text-align:left}#ord th,#ord td{text-align:left}#ord tr.eq td{background:var(--head)}#ord td>div{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;max-width:210px}#ord small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
@@ -51,7 +54,7 @@ button{cursor:pointer}button:hover{background:var(--head)}:focus-visible{outline
 <p><b>Which games count.</b> The site began recording the order of finds in June 2026, so earlier games can't be used.</p>
 <p><b>A high match does not mean the same person.</b> It only says two names search alike.</p>
 <p><b>Same puzzle is a different number.</b> Everyone finds the same six sets, which make 15 pairs. The match is the share of pairs both players found in the same order. Two random orders average 50%, and two regulars average 58%. One day is mostly luck: it takes about 55 shared puzzles before a pair's average becomes fairly reliable.</p>
-<p><b>What goes into the style score.</b> The 19 traits charted above. The search habits come from which set a player took out of those still on the board. Rhythm and mistakes are adjusted for how hard the puzzle was and how fast the player usually is. Traits that are steadier from game to game count more, and a trait with little evidence is pulled toward the average.</p>
+<p><b>What goes into the style score.</b> The 19 traits charted above. The search habits come from which set a player took out of those still on the board. Rhythm and mistake counts are adjusted for the puzzle and for how fast the player usually is. Traits that are steadier from game to game count more, and a trait with little evidence is pulled toward the average.</p>
 <p><b>Mistakes start in late July 2026.</b> Earlier games didn't record them, so they only count toward the other traits.</p>
 </div></main><script>(async()=>{
 const $=i=>document.getElementById(i);
@@ -62,10 +65,10 @@ const get=(u,o)=>fetch(u,o).then(r=>{if(!r.ok)throw Error(r.status);return r.jso
 const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].slice(0,6).map(b=>b.toString(16).padStart(2,'0')).join('');
 let D;
 try{
- const [raw,lb]=await Promise.all([get('/style/data.json?v=2'),get(URL_,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:'{"p_from":null,"p_to":null}'})]);
+ const [raw,lb]=await Promise.all([get('/style/data.json?v=3'),get(URL_,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:'{"p_from":null,"p_to":null}'})]);
  const by=new Map(await Promise.all(lb.players.map(async p=>[await hash(p.name.trim().toLowerCase()),p.name])));
  const keep=raw.ids.map((h,i)=>i).filter(i=>by.has(raw.ids[i])),sq=m=>keep.map(i=>keep.map(j=>m[i][j])),row=a=>keep.map(i=>a[i]);
- D={names:keep.map(i=>by.get(raw.ids[i])),R0:keep.filter(i=>i<raw.regulars).length,games:row(raw.games),med:row(raw.med),pct:row(raw.pct),M:sq(raw.M),lo:sq(raw.lo),hi:sq(raw.hi)};
+ D={names:keep.map(i=>by.get(raw.ids[i])),R0:keep.filter(i=>i<raw.regulars).length,games:row(raw.games),med:row(raw.med),pct:row(raw.pct),M:sq(raw.M),lo:sq(raw.lo),hi:sq(raw.hi),z:row(raw.z),v:row(raw.v),w:raw.w,base:raw.base,unit:raw.unit,share:raw.share,speed:raw.speed};
  if(D.names.length<2)throw Error('no players');
 }catch(e){$('msg').textContent='Could not load the players. Refresh to try again.';return}
 let me='';try{me=(localStorage.getItem('daily-set:player-name')||'').trim().toLowerCase()}catch(e){}
@@ -77,6 +80,41 @@ const T=[[0,'Goes for shared color'],[1,'Goes for shared shape'],[2,'Goes for sh
 const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
 const tm=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 const rank=i=>[...Array(N).keys()].filter(j=>j!==i&&(few||j<R0)).sort((x,y)=>D.M[i][y]-D.M[i][x]);
+// What each trait means, and how its number reads. x = times the odds, % = share, n = count per game.
+const X='x',INFO={
+0:[X,'How strongly a shared color pulls them. The number is the odds of picking a same-color set next, compared with a similar set of mixed colors.'],
+1:[X,'How strongly a shared shape pulls them. The number is the odds of picking a same-shape set next, compared with a similar set of mixed shapes.'],
+2:[X,'How strongly shared shading pulls them. The number is the odds of picking a same-shading set next, compared with a similar set of mixed shadings.'],
+3:[X,'How strongly a shared number pulls them. The number is the odds of picking a same-number set next, compared with a similar set of mixed numbers.'],
+4:[X,'When a set is all one shading, whether solid or open jumps out more. The number is the odds of picking an all-solid set over an all-open one.'],
+5:[X,'When a set is all one number, whether single shapes jump out more than pairs. The number is the odds of picking an all-1s set over an all-2s one.'],
+6:[X,'When a set is all one number, whether triples jump out more than pairs. The number is the odds of picking an all-3s set over an all-2s one.'],
+7:[X,'Whether cards far apart are harder for them to link up. The number is the change in odds when a set spans two more rows or columns.'],
+8:[X,'Which side of the board they work from. The number is the change in odds for each column further right.'],
+9:[X,'Which end of the board they work from. The number is the change in odds for each row further down.'],
+10:[X,'Whether they keep working with a card they just used. The number is the change in odds when a set includes a card from the last set.'],
+11:[X,'Whether one find leads to a matching one, such as an all-red set after an all-red set. The number is the change in odds for each color, shape, shading or number carried over.'],
+12:[X,'Whether they look for the same kind of set twice in a row, such as same color with everything else different. The number is the change in odds when the kind repeats.'],
+13:[X,'How long the first set takes compared with their usual gap between sets. Under 1x means a quick start.'],
+14:[X,'How much their time between sets swings around. At 2x, a gap is typically about twice or half their usual one.'],
+15:['n','Three cards that are not a set. The number is wrong picks in a typical game.'],
+16:['n','Picking a set they had already found. The number is repeats in a typical game.'],
+17:['%','When a wrong pick breaks only one rule, how often color is the one they missed.'],
+18:['%','When a wrong pick breaks only one rule, how often shape is the one they missed.']};
+const AV='Below 1x means they avoid it.',NOTE={0:AV,1:AV,2:AV,3:AV,4:'Below 1x means open comes first.',5:'Below 1x means 2s come first.',6:'Below 1x means 2s come first.',7:'Below 1x means they favor tighter sets.',8:'Above 1x means right first, below 1x means left first.',9:'Above 1x means bottom first, below 1x means top first.',10:AV,11:'Below 1x means they switch themes.',12:'Below 1x means they switch kinds.'};
+const open=new Set(),val=(k,z)=>{const y=D.base[k]+D.unit[k]*z,f=INFO[k][0];if(f===X){const v=Math.exp(y);return v.toFixed(v<10?2:0)+'x'}if(f==='%')return Math.round(Math.max(0,Math.min(1,y))*100)+'%';return Math.max(0,Math.exp(y)-1).toFixed(1)};
+function detail(k){
+ const reg=[...Array(R0).keys()].filter(i=>D.pct[i][k]>=0),zs=reg.map(i=>D.z[i][k]),lo=Math.min(...zs),hi=Math.max(...zs),at=z=>Math.max(0,Math.min(100,(z-lo)/(hi-lo)*100))+'%',out=[el('p',INFO[k][1]+(NOTE[k]?' '+NOTE[k]:''))];
+ const tb=el('table'),hd=el('tr');hd.append(el('th','','l'),el('th','Number'),el('th','Likely range'));tb.append(hd);
+ for(const [i,c] of[[A,'ka'],[B,'kb']]){const t=el('tr'),n=el('td',null,'l');n.append(el('i',null,c),nm(i));const z=D.z[i][k],q=1.2816*Math.sqrt(D.v[i][k]),ok=D.pct[i][k]>=0;t.append(n,el('td',ok?val(k,z):'Not recorded'),el('td',ok?val(k,z-q)+' to '+val(k,z+q):''));tb.append(t)}
+ const ty=el('tr');ty.append(el('td','Average regular','l'),el('td',val(k,0)),el('td',''));tb.append(ty);out.push(tb);
+ const sp=el('div',null,'sp');for(const z of zs){const m=el('s');m.style.left=at(z);sp.append(m)}for(const [i,c] of[[B,'kb'],[A,'ka']])if(D.pct[i][k]>=0){const m=el('i',null,c);m.style.left=at(D.z[i][k]);sp.append(m)}
+ const ax=el('div',null,'spx');ax.append(el('span',val(k,lo)),el('span','Each line is a player with 60+ games'),el('span',val(k,hi)));sp.setAttribute('aria-hidden','true');out.push(sp,ax);
+ let tot=0,mine=0;D.w.forEach((w,j)=>{const c=w*((D.z[A][j]-D.z[B][j])**2+D.v[A][j]+D.v[B][j]);tot+=c;if(j===k)mine=c});
+ const f=D.w[k],sd=D.speed[k];
+ const me=Math.round(mine/tot*100);
+ out.push(el('p',(me?'Makes up '+me:'Makes up under 1')+'% of the difference between these two. For two regulars, '+Math.round(D.share[k]*100)+'% is average. '+(f>=.85?'Very steady from game to game, so it counts nearly in full.':f>=.65?'Fairly steady from game to game, so it counts a little less.':'Less steady from game to game, so it counts least.')+(k<13?Math.abs(sd)>=.3?' '+(sd<0?'Faster':'Slower')+' regulars tend to do this more.':'':' Adjusted for '+(k<17?'the puzzle and ':'')+'the player\u2019s usual speed.')));
+ return out}
 let few=true,all=false,A=Math.max(0,find(me)<0?find('aaron'):find(me)),B;B=rank(A)[0];
 try{const s=JSON.parse(localStorage.getItem('daily-set:style-match')||'0');if(s){const a=D.names.indexOf(s[0]),b=D.names.indexOf(s[1]);if(a>=0&&b>=0&&a!==b){A=a;B=b}}}catch(e){}
 const ord=[...Array(N).keys()].sort((x,y)=>D.names[x].localeCompare(D.names[y]));
@@ -90,7 +128,9 @@ function draw(){
  const R=rank(A),r=D.M[A].filter((m,j)=>j!==A&&j!==B&&(few||j<R0)&&m>D.M[A][B]).length+1,g=T.filter(([k])=>D.pct[A][k]>=0&&D.pct[B][k]>=0).map(([k,t])=>[Math.abs(D.pct[A][k]-D.pct[B][k]),t]).sort((x,y)=>x[0]-y[0]);
  $('say').textContent=nb+' ranks '+r+' of '+R.length+' for similarity to '+na+'. Most alike: '+g[0][1].toLowerCase()+'. Most different: '+g[g.length-1][1].toLowerCase()+'.';
  $('key').replaceChildren(...[[na,'ka'],[nb,'kb']].map(([n,c])=>{const s=el('span');s.append(el('i',null,c),n);return s}));
- $('traits').replaceChildren(...T.flatMap(([k,t])=>{const w=el('div',null,'t'),x=el('div',null,'tr'),a=D.pct[A][k],b=D.pct[B][k],u=el('u'),i=el('i',null,'kb'),j=el('i',null,'ka');if(a<0||b<0)u.hidden=true;if(b<0)i.hidden=true;if(a<0)j.hidden=true;u.style.left=Math.min(a,b)+'%';u.style.width=Math.abs(a-b)+'%';i.style.left=b+'%';j.style.left=a+'%';x.append(u,i,j);const say=(n,v)=>n+(v<0?': not recorded yet.':': higher than '+v+'% of players with 60+ games.');x.title=say(na,a)+' '+say(nb,b);w.append(el('span',t),x);return HEADS[k]?[el('h3',HEADS[k],'th'),w]:[w]}));
+ $('traits').replaceChildren(...T.flatMap(([k,t])=>{const w=el('button',null,'t tb'),x=el('span',null,'tr'),a=D.pct[A][k],b=D.pct[B][k],u=el('u'),i=el('i',null,'kb'),j=el('i',null,'ka'),p=el('div',null,'dt');if(a<0||b<0)u.hidden=true;if(b<0)i.hidden=true;if(a<0)j.hidden=true;u.style.left=Math.min(a,b)+'%';u.style.width=Math.abs(a-b)+'%';i.style.left=b+'%';j.style.left=a+'%';x.append(u,i,j);
+  const say=(n,v)=>n+(v<0?': not recorded yet.':': higher than '+v+'% of players with 60+ games.');x.title=say(na,a)+' '+say(nb,b);w.append(el('span',t,'nm'),x);p.id='dt'+k;w.setAttribute('aria-controls',p.id);
+  const set=o=>{w.setAttribute('aria-expanded',o);p.hidden=!o;if(o&&!p.firstChild)p.append(...detail(k))};set(open.has(k));w.onclick=()=>{open.has(k)?open.delete(k):open.add(k);set(open.has(k))};return[...(HEADS[k]?[el('h3',HEADS[k],'th')]:[]),w,p]}));
  $('lt').textContent='Players ranked by match with '+na;
  $('list').replaceChildren(...(all?R:R.slice(0,10)).map(j=>{const t=el('tr',null,j===B?'on':''),c=el('td',null,'l');c.append(link(nm(j),()=>go(A,j,true)));t.append(c,el('td',D.M[A][j]+'%'),el('td',D.lo[A][j]+'\u2013'+D.hi[A][j]),el('td',D.games[j].toLocaleString('en-US')),el('td',tm(D.med[j])));return t}));
  $('more').textContent=all?'Show top 10':'Show all '+R.length;

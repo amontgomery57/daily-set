@@ -147,24 +147,28 @@ def choice_prior(D, idx, reg):
     return b0, np.eye(14) * .25     # weak prior; the real shrinking happens in posterior()
 
 
-def posterior(B, V, sp, reg, cols):
+def posterior(B, V, sp, reg, cols, scale=False):
     """Shrink each number toward the typical regular by how noisy it is. Speed is removed from
-    the rhythm and mistake measures. Returns standardized means, variances and reliabilities."""
+    the rhythm and mistake measures. Returns standardized means, variances and reliabilities; with
+    scale=True also the value of a typical regular and the size of one unit, in original terms."""
     B, V = B[:, cols].copy(), V[:, cols]
     # speeds outside the regulars' range are held at its edge
     lo, hi = np.percentile(sp[reg], [2, 98]); z = np.clip(sp, lo, hi) - sp[reg].mean(); Q = np.c_[np.ones(len(sp)), z, z ** 2]
     Z, W, R = np.zeros(B.shape), np.zeros(B.shape), np.zeros(B.shape[1])
+    base, unit = np.zeros(B.shape[1]), np.zeros(B.shape[1])
     for j, c in enumerate(cols):
         ok = np.isfinite(B[:, j]) & np.isfinite(V[:, j]); r = reg[ok[reg]]
         if c >= 13:
             w = 1 / (V[r, j] + np.var(B[r, j])); A = Q[r]
-            B[ok, j] -= Q[ok] @ np.linalg.solve((A * w[:, None]).T @ A, (A * w[:, None]).T @ B[r, j])
+            q = np.linalg.solve((A * w[:, None]).T @ A, (A * w[:, None]).T @ B[r, j])
+            B[ok, j] -= Q[ok] @ q; base[j] = q[0]
         mu = B[r, j].mean(); tau = max(B[r, j].var(ddof=1) - V[r, j].mean(), .05 * B[r, j].var(ddof=1))
         k = np.where(ok, tau / (tau + np.where(ok, V[:, j], 1)), 0)
         Z[:, j] = np.where(ok, k * (np.where(ok, B[:, j], mu) - mu), 0) / tau ** .5
         W[:, j] = 1 - k
         R[j] = tau / (tau + V[r, j].mean())
-    return Z, W, R
+        base[j] += mu; unit[j] = tau ** .5
+    return (Z, W, R, base, unit) if scale else (Z, W, R)
 
 
 def dist2(Z, W, w):
