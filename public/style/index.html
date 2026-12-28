@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Style match - Daily SET</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17181a);--ink:light-dark(#1c1c1c,#ececec);--mut:light-dark(#5d5d5d,#a9abae);--line:light-dark(#d5d5d5,#3a3c40);--head:light-dark(#ececec,#26282b);--link:light-dark(#0b4fa0,#8dbbf5);--a:light-dark(#b3202a,#ff7f82);--b:light-dark(#1f5fa8,#84b6f4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+main{max-width:1080px;margin:auto;padding:20px 16px 56px}
+h1{font-size:26px;line-height:1.15;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;padding-bottom:5px;border-bottom:2px solid var(--a)}
+p{margin:6px 0;max-width:72ch}.m{color:var(--mut);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}th{background:var(--head);font-weight:600;font-size:13px}th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}th.l,td.l{text-align:left;overflow-wrap:anywhere}
+button,select{font:16px/1.2 inherit;font-family:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;min-height:44px;padding:0 12px}
+button{cursor:pointer}button:hover{background:var(--head)}:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+.lk{border:0;background:none;color:var(--link);padding:0;min-height:30px;font-size:14px;text-align:left;overflow-wrap:anywhere}.lk:hover{background:none;text-decoration:underline}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><main>
+<p><a href="/" style="color:var(--link)">Back to Daily SET</a></p><h1>Style match</h1><p class="m">How alike two players search the board. Speed is not counted. Players with 30+ recorded games, through December 28, 2026. An asterisk means 30 to 59 games: a rougher estimate that tends to run low.</p>
+<style>.pick{display:grid;grid-template-columns:1fr 1fr auto auto;gap:10px;align-items:end;margin:16px 0}.pick label{font-size:13px;color:var(--mut)}.pick select{display:block;width:100%;margin-top:3px}
+.res{display:grid;grid-template-columns:230px 1fr;gap:28px;border-top:1px solid var(--line);padding-top:16px}#big{font-size:68px;line-height:1;font-weight:700}#rng{margin:4px 0 12px}
+.sc{position:relative;height:10px;background:var(--head);margin:22px 0 42px}.sc i{position:absolute;top:0;height:10px;background:var(--a);opacity:.35}.sc b{position:absolute;top:-4px;width:3px;height:18px;background:var(--a)}.sc span{position:absolute;top:14px;font-size:13px;color:var(--mut);transform:translateX(-50%);white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;margin-bottom:4px}.key i,.t i{width:12px;height:12px;display:inline-block}.ka{background:var(--a);border-radius:50%}.kb{background:var(--b)}.key i{margin-right:6px}
+.t{display:grid;grid-template-columns:210px 1fr;gap:12px;align-items:center;font-size:14px;border-bottom:1px solid var(--line);min-height:29px}.tr{position:relative;height:28px;margin:0 7px}.tr::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--line)}.tr u{position:absolute;top:13px;height:2px;background:var(--mut);opacity:.5}.tr i{position:absolute;top:8px;margin-left:-6px}
+.ax{border:0;color:var(--mut);font-size:13px}.ax div{display:flex;justify-content:space-between}
+@media(max-width:760px){.pick{grid-template-columns:1fr 1fr}.res{grid-template-columns:1fr;gap:12px}.t{grid-template-columns:132px 1fr;gap:8px;font-size:13px}}</style>
+<p id="msg" role="status">Loading players...</p><div id="app" hidden><div class="pick"><label>Player A<select id="pa"></select></label><label>Player B<select id="pb"></select></label><button id="swap">Swap</button><button id="best">Best match for A</button></div>
+<div class="res"><div><div id="big"></div><div id="rng" class="m"></div><div class="sc"><i id="sr"></i><b id="sp"></b><span style="left:4px;transform:none">0</span><span style="left:50%">50, typical pair</span><span style="left:auto;right:0;transform:none">100</span></div><p id="say"></p></div>
+<div><div class="key" id="key"></div><div id="traits"></div><div class="t ax"><span></span><div><span>Less than others</span><span>More</span></div></div></div></div>
+<style>.two{display:grid;grid-template-columns:1fr 1fr;gap:0 36px}@media(max-width:760px){.two{grid-template-columns:1fr}}.ck{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}.ck input{width:18px;height:18px;accent-color:var(--a)}tr.on td{background:var(--head)}#more{margin-top:10px}#list td:nth-child(3){white-space:nowrap}</style>
+<h2 id="lt"></h2><p class="m">Select a name to compare. The range is where the match would likely fall (80% of the time) given how many games each has played.</p><label class="ck"><input type="checkbox" id="few" checked> Include players with 30 to 59 games*</label>
+<table><thead><tr><th class="l">Player</th><th>Match</th><th>Range</th><th>Games</th><th>Median time</th></tr></thead><tbody id="list"></tbody></table><button id="more"></button>
+<div class="two"><section><h2>Closest pairs, 60+ games</h2><table><thead><tr><th class="l">Pair</th><th>Match</th></tr></thead><tbody id="pairs"></tbody></table></section>
+<section><h2>Most unusual styles, 60+ games</h2><table><thead><tr><th class="l">Player</th><th>Average match with everyone</th></tr></thead><tbody id="odd"></tbody></table></section></div>
+<h2>How to read the number</h2>
+<p><b>100%</b> would be identical habits. <b>50%</b> is a typical pair of players with 60+ games. The scale halves with each step of that typical distance.</p>
+<p><b>Nobody hits 100.</b> Even one player's games, split into two random halves, match themselves only 66% on average. So anything around 65% or higher is a very close match.</p>
+<p><b>Treat the order as approximate.</b> Someone's closest match in one half of the games was still in their top 10 in the other half about half the time (48%).</p>
+<p><b>Players marked * are rougher.</b> When I cut well-measured players down to 32 games, their match scores came out about 5 points too low on average. Compare those players' matches with each other, not with the regulars' percentages.</p>
+<p><b>Which games count.</b> The site began recording the order of finds in June 2026, so earlier games can't be used.</p>
+<p><b>A high match does not mean the same person.</b> It only says two names search alike.</p>
+<p>The score compares the 13 habits charted above. Each is estimated from which set a player took out of those still on the board, so an easy or hard board doesn't tilt it. Habits that are steadier from game to game count more.</p>
+</div></main><script>(async()=>{
+const $=i=>document.getElementById(i);
+// data.json holds no usernames, only a hash of each one. Names come from the live
+// leaderboard, so a deleted or renamed account drops off this page by itself.
+const URL_='https://ncujnlnlgzfxurlyfnzk.supabase.co/rest/v1/rpc/leaderboard',KEY='sb_publishable_xD3sBJnHJ03O7Bv8xt1H9A_SXE8H6oL';
+const get=(u,o)=>fetch(u,o).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
+const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].slice(0,6).map(b=>b.toString(16).padStart(2,'0')).join('');
+let D;
+try{
+ const [raw,lb]=await Promise.all([get('/style/data.json'),get(URL_,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:'{"p_from":null,"p_to":null}'})]);
+ const by=new Map(await Promise.all(lb.players.map(async p=>[await hash(p.name.trim().toLowerCase()),p.name])));
+ const keep=raw.ids.map((h,i)=>i).filter(i=>by.has(raw.ids[i])),sq=m=>keep.map(i=>keep.map(j=>m[i][j])),row=a=>keep.map(i=>a[i]);
+ D={names:keep.map(i=>by.get(raw.ids[i])),R0:keep.filter(i=>i<raw.regulars).length,games:row(raw.games),med:row(raw.med),pct:row(raw.pct),M:sq(raw.M),lo:sq(raw.lo),hi:sq(raw.hi)};
+ if(D.names.length<2)throw Error('no players');
+}catch(e){$('msg').textContent='Could not load the players. Refresh to try again.';return}
+let me='';try{me=(localStorage.getItem('daily-set:player-name')||'').trim().toLowerCase()}catch(e){}
+const find=n=>D.names.findIndex(x=>x.trim().toLowerCase()===n);
+$('app').hidden=false;
+if(me&&find(me)<0)$('msg').textContent='You are not on this page yet. Players are added after 30 recorded games, when the page is next refreshed.';else $('msg').remove();
+const N=D.names.length,R0=D.R0,nm=i=>D.names[i]+(i<R0?'':'*');
+const T=[[0,'Goes for shared color'],[1,'Goes for shared shape'],[2,'Goes for shared shading'],[3,'Goes for shared number'],[4,'Prefers solid over open'],[5,'Prefers 1s over 2s'],[6,'Prefers 3s over 2s'],[11,'Stays on a theme (red to red)'],[12,'Repeats the same type of set'],[10,'Reuses a card from the last set'],[7,'Takes spread-out sets'],[9,'Looks low on the board first'],[8,'Looks right first']];
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const tm=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+const rank=i=>[...Array(N).keys()].filter(j=>j!==i&&(few||j<R0)).sort((x,y)=>D.M[i][y]-D.M[i][x]);
+let few=true,all=false,A=Math.max(0,find(me)<0?find('aaron'):find(me)),B;B=rank(A)[0];
+try{const s=JSON.parse(localStorage.getItem('daily-set:style-match')||'0');if(s){const a=D.names.indexOf(s[0]),b=D.names.indexOf(s[1]);if(a>=0&&b>=0&&a!==b){A=a;B=b}}}catch(e){}
+const ord=[...Array(N).keys()].sort((x,y)=>D.names[x].localeCompare(D.names[y]));
+for(const s of['pa','pb'])for(const i of ord){const o=el('option',nm(i));o.value=i;$(s).append(o)}
+const link=(txt,f)=>{const b=el('button',txt,'lk');b.onclick=f;return b};
+const go=(a,b,top)=>{A=a;B=b;draw();if(top)scrollTo({top:0})};
+function draw(){
+ $('pa').value=A;$('pb').value=B;try{localStorage.setItem('daily-set:style-match',JSON.stringify([D.names[A],D.names[B]]))}catch(e){}
+ const m=D.M[A][B],l=D.lo[A][B],h=D.hi[A][B],na=nm(A),nb=nm(B);
+ $('big').textContent=m+'%';$('rng').textContent='Likely range '+l+' to '+h+'%';$('sr').style.left=l+'%';$('sr').style.width=(h-l)+'%';$('sp').style.left=m+'%';
+ const R=rank(A),r=D.M[A].filter((m,j)=>j!==A&&j!==B&&(few||j<R0)&&m>D.M[A][B]).length+1,g=T.map(([k,t])=>[Math.abs(D.pct[A][k]-D.pct[B][k]),t]).sort((x,y)=>x[0]-y[0]);
+ $('say').textContent=nb+' ranks '+r+' of '+R.length+' for similarity to '+na+'. Most alike: '+g[0][1].toLowerCase()+'. Most different: '+g[g.length-1][1].toLowerCase()+'.';
+ $('key').replaceChildren(...[[na,'ka'],[nb,'kb']].map(([n,c])=>{const s=el('span');s.append(el('i',null,c),n);return s}));
+ $('traits').replaceChildren(...T.map(([k,t])=>{const w=el('div',null,'t'),x=el('div',null,'tr'),a=D.pct[A][k],b=D.pct[B][k],u=el('u'),i=el('i',null,'kb'),j=el('i',null,'ka');u.style.left=Math.min(a,b)+'%';u.style.width=Math.abs(a-b)+'%';i.style.left=b+'%';j.style.left=a+'%';x.append(u,i,j);x.title=na+': higher than '+a+'% of players with 60+ games. '+nb+': '+b+'%.';w.append(el('span',t),x);return w}));
+ $('lt').textContent='Players ranked by match with '+na;
+ $('list').replaceChildren(...(all?R:R.slice(0,10)).map(j=>{const t=el('tr',null,j===B?'on':''),c=el('td',null,'l');c.append(link(nm(j),()=>go(A,j,true)));t.append(c,el('td',D.M[A][j]+'%'),el('td',D.lo[A][j]+'\u2013'+D.hi[A][j]),el('td',D.games[j].toLocaleString('en-US')),el('td',tm(D.med[j])));return t}));
+ $('more').textContent=all?'Show top 10':'Show all '+R.length;
+}
+$('pa').onchange=e=>{const v=+e.target.value;go(v,v===B?rank(v)[0]:B)};$('pb').onchange=e=>{const v=+e.target.value;v===A?go(rank(v)[0],v):go(A,v)};
+$('swap').onclick=()=>go(B,A);$('best').onclick=()=>go(A,rank(A)[0]);$('few').onchange=e=>{few=e.target.checked;draw()};$('more').onclick=()=>{all=!all;draw()};
+const P=[];for(let i=0;i<R0;i++)for(let j=i+1;j<R0;j++)P.push([D.M[i][j],i,j]);P.sort((x,y)=>y[0]-x[0]);
+$('pairs').append(...P.slice(0,10).map(([m,i,j])=>{const t=el('tr'),c=el('td',null,'l');c.append(link(D.names[i]+' and '+D.names[j],()=>go(i,j,true)));t.append(c,el('td',m+'%'));return t}));
+const U=D.M.slice(0,R0).map((r,i)=>[(r.slice(0,R0).reduce((a,b)=>a+b)-r[i])/(R0-1),i]).sort((x,y)=>x[0]-y[0]);
+$('odd').append(...U.slice(0,10).map(([m,i])=>{const t=el('tr'),c=el('td',null,'l');c.append(link(D.names[i],()=>go(i,rank(i)[0],true)));t.append(c,el('td',Math.round(m)+'%'));return t}));
+draw();
+})();</script></body></html>
