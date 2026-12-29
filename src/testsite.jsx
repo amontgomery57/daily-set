@@ -98,6 +98,8 @@ export function TestBar() {
       </summary>
       <div className="px-3 pb-3 max-w-6xl mx-auto space-y-2">
         <ul className="list-disc pl-5 space-y-1">
+          <li>Set database: every possible SET, how often it has come up and whether you&rsquo;ve found it. It&rsquo;s at the top of Stats.</li>
+          <li>Archive: each day shows its difficulty in stars, and you can filter by Easy, Medium or Hard.</li>
           <li>Cards you&rsquo;ve used in a SET stay marked. Try both styles with the switch below: an outline, or a dot for each SET the card is in. Tap a SET you&rsquo;ve found to see which cards are in it.</li>
           <li>For your first 5 puzzles, a wrong pick says what&rsquo;s wrong with it.</li>
           <li>After you finish, &ldquo;How you found them&rdquo; compares each SET with other players.</li>
