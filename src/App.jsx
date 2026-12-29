@@ -1402,37 +1402,52 @@ function PreviewModeBanner() {
 }
 
 // ===== Header (brand bar) =====
-// ===== Holiday touches (Dec 2026): Santa hat on the S of SET, snowflakes by
-// the date, an ornament under the active tab. They switch off by themselves
-// at midnight on Jan 1, 2027 in the player's own time zone.
-const HOLIDAY = new Date() < new Date(2027, 0, 1);
-function SantaHat() {
+// ===== New Year touches (Dec 2026): party hat on the S of SET, sparks by the
+// date, 2027 hanging under Today's Puzzle (it would cover text on the other
+// tabs). They switch off by themselves at
+// the end of Jan 1, 2027 in the player's own time zone.
+const HOLIDAY = new Date() < new Date(2027, 0, 2);
+function PartyHat() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 40 34"
-      style={{ position: 'absolute', left: '-0.2em', top: '-0.58em', width: '0.95em', height: '0.8em',
-               transform: 'rotate(-16deg)', pointerEvents: 'none' }}>
-      <path d="M5 24C8 11 17 3 27 4c6 1 9 5 10 10l-4 1c-2-3-4-4-6-3 1 4 3 8 5 12Z" fill="#7f1d1d" />
-      <circle cx="35" cy="16" r="4.5" fill="#ffffff" />
-      <rect x="2" y="21" width="32" height="9" rx="4.5" fill="#ffffff" />
+    <svg aria-hidden="true" viewBox="0 0 30 36"
+      style={{ position: 'absolute', left: '-0.1em', top: '-0.47em', width: '0.7em', height: '0.84em',
+               transform: 'rotate(-15deg)', pointerEvents: 'none' }}>
+      <path d="M15 6L27 31Q15 36 3 31Z" fill="#facc15" />
+      <path d="M11.2 14L20.6 17.6L22.6 21.8L8.9 18.8ZM6.8 23.2L24.7 26.2L26.6 30.2L4.8 27.4Z" fill="#7f1d1d" />
+      <circle cx="15" cy="5.5" r="4.5" fill="#ffffff" />
     </svg>
   );
 }
-function Snowflake() {
+function Spark() {
   return (
-    <svg aria-hidden="true" width="9" height="9" viewBox="0 0 20 20" className="inline-block align-[-1px] mx-1.5 opacity-90">
-      <g stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><path d="M10 2v16M3 6l14 8M3 14l14-8" /></g>
+    <svg aria-hidden="true" width="10" height="10" viewBox="0 0 20 20" className="inline-block align-[-1px] mx-1.5">
+      <path d="M10 7V1M10 13v6M7 10H1M13 10h6M7.9 7.9 5.4 5.4M12.1 7.9l2.5-2.5M7.9 12.1l-2.5 2.5M12.1 12.1l2.5 2.5"
+        stroke="#fde047" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }
-function Ornament() {
+const YEAR_DIGITS = [
+  { d: 'M1.6 4.6C1.6 -.2 8.6 -.2 8.6 4.6C8.6 8.4 2.6 10.4 1.6 15H9', drop: 4 },
+  { d: 'M5.2 1C.4 1 .4 15 5.2 15C10 15 10 1 5.2 1Z', drop: 10 },
+  { d: 'M1.6 4.6C1.6 -.2 8.6 -.2 8.6 4.6C8.6 8.4 2.6 10.4 1.6 15H9', drop: 6 },
+  { d: 'M1.2 1H9C6.4 5.6 4.4 10 4.2 15', drop: 12 },
+];
+function HangingYear() {
   return (
-    <svg aria-hidden="true" width="10" height="19" viewBox="0 0 16 30"
-      className="holiday-ornament absolute left-1/2 top-full -ml-[5px] z-10 pointer-events-none">
-      <path d="M8 0v11" stroke="#a8a29e" strokeWidth="1" />
-      <rect x="5.5" y="10" width="5" height="4" rx="1" fill="#eab308" />
-      <circle cx="8" cy="21" r="7" fill="#dc2626" />
-      <path d="M2 19.5h12" stroke="#facc15" strokeWidth="1.3" />
-      <ellipse cx="5.4" cy="18" rx="1.6" ry="1.1" fill="#fecaca" />
+    <svg aria-hidden="true" width="66" height="31" viewBox="0 0 66 31"
+      className="absolute left-1/2 top-full -ml-[33px] z-10 pointer-events-none overflow-visible">
+      {YEAR_DIGITS.map(({ d, drop }, i) => {
+        const x = 3 + i * 16.5;
+        return (
+          <g key={i} className="holiday-digit" style={{ transformOrigin: `${x + 5}px 0px`, animationDelay: `${-1.1 * i}s` }}>
+            <path d={`M${x + 5} 0V${drop}`} stroke="#78716c" strokeWidth="1" />
+            <g transform={`translate(${x} ${drop})`} fill="none" strokeLinecap="round" strokeLinejoin="round">
+              <path d={d} stroke="#854d0e" strokeWidth="4.2" />
+              <path d={d} stroke="#facc15" strokeWidth="2.5" />
+            </g>
+          </g>
+        );
+      })}
     </svg>
   );
 }
@@ -1445,12 +1460,12 @@ function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
           <h1 className="text-base sm:text-lg font-semibold tracking-wide leading-tight"
               style={{ fontFamily: '"Georgia", serif' }}>
             The Daily <span className="italic">{HOLIDAY
-              ? <><span className="relative inline-block">S<SantaHat /></span>ET</>
+              ? <><span className="relative inline-block">S<PartyHat /></span>ET</>
               : 'SET'}</span> Puzzle
           </h1>
           {dateKey && (
             <p className="text-[11px] text-red-100 mt-0.5">
-              {HOLIDAY && <Snowflake />}{formatLongDate(dateKey)}{HOLIDAY && <Snowflake />}
+              {HOLIDAY && <Spark />}{formatLongDate(dateKey)}{HOLIDAY && <Spark />}
             </p>
           )}
         </div>
@@ -1516,7 +1531,7 @@ function TabBar({ activeTab, onChange }) {
               {t.label}
               {isActive && (
                 <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-red-700">
-                  {HOLIDAY && <Ornament />}
+                  {HOLIDAY && t.id === 'game' && <HangingYear />}
                 </span>
               )}
             </button>
