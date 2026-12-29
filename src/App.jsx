@@ -2655,6 +2655,13 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
 const solvedOnDay = (dateKey, result) =>
   !!result?.completedAt && utcDateKey(new Date(Number(result.completedAt))) <= dateKey;
 
+// A past puzzle's level, worked out once per date (about 1ms each).
+const _levels = {};
+const levelOf = (dateKey) => (_levels[dateKey] ||= computePuzzleDifficulty(generateDailyPuzzle(dateKey)).level);
+// The archive's difficulty filter, kept while the page stays open so it is
+// still on after playing a puzzle.
+let archiveLevel = 'all';
+
 // ===== Archives content =====
 // NYT-style monthly calendar. Each cell shows just the day number; the cell
 // background carries completion state (solid red = solved, white card =
@@ -2668,6 +2675,8 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
   const todayMonth = todayKey.substring(0, 7);  // "2026-05"
   const [viewMonth, setViewMonth] = useState((initialDate || todayKey).substring(0, 7));
   const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
+  // 'all' or a level. Opening a particular day always shows everything.
+  const [level, setLevelState] = useState(initialDate ? 'all' : archiveLevel);
 
   // Medals need this player's rank among everyone who solved each day. The
   // server returns just this player's days with rank + finisher count.
@@ -2724,10 +2733,54 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
     for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
     for (let d = 1; d <= lastDay; d++) {
       const dateKey = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      cells.push({ day: d, dateKey });
+      // Today's level stays hidden until it is solved, so no filter matches it.
+      const known = dateKey < todayKey || (dateKey === todayKey && !!myResults[dateKey]);
+      cells.push({ day: d, dateKey, level: known ? levelOf(dateKey) : null });
     }
     return cells;
-  }, [viewMonth]);
+  }, [viewMonth, todayKey, myResults]);
+
+  // === Difficulty filter ===
+  const monthCount = useMemo(() => {
+    const c = {};
+    for (const lv of ['all', ...DIFFICULTY_ORDER]) {
+      const m = monthCells.filter((x) => x?.level && (lv === 'all' || x.level === lv));
+      c[lv] = { n: m.length, open: m.filter((x) => !myResults[x.dateKey]).length };
+    }
+    return c;
+  }, [monthCells, myResults]);
+  // The latest unplayed puzzle at this level before `before`.
+  const findUnplayed = (lv, before) => {
+    let d = before;
+    for (let i = 0; i < 1000; i++) {
+      d = addDaysKey(d, -1);
+      if (!myResults[d] && levelOf(d) === lv) return d;
+    }
+    return null;
+  };
+  const jumpToUnplayed = (lv, before) => {
+    const d = findUnplayed(lv, before);
+    if (d) { setViewMonth(d.slice(0, 7)); setSelectedDate(d); }
+  };
+  const pickLevel = (lv) => {
+    archiveLevel = lv;
+    setLevelState(lv);
+    Storage.noteEventDetail('ui_click', `archive_level_${lv}`);
+    if (lv !== 'all' && !(selectedDate < todayKey && levelOf(selectedDate) === lv)) selectInMonth(viewMonth, lv);
+  };
+  // Pick a day at this level in the month: the latest unplayed, else the latest.
+  const selectInMonth = (month, lv) => {
+    const [y, m] = month.split('-').map(Number);
+    let any = null;
+    for (let d = new Date(Date.UTC(y, m, 0)).getUTCDate(); d >= 1; d--) {
+      const k = `${month}-${String(d).padStart(2, '0')}`;
+      if (k >= todayKey || levelOf(k) !== lv) continue;
+      if (!myResults[k]) { setSelectedDate(k); return true; }
+      any ||= k;
+    }
+    if (any) setSelectedDate(any);
+    return !!any;
+  };
 
   const monthLabel = useMemo(() => {
     const [y, m] = viewMonth.split('-').map(Number);
@@ -2783,7 +2836,9 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
     setPickerOpen(false);
     // Auto-select a useful day in the new month so the detail strip stays
     // populated: today for the current month, otherwise the last day of that
-    // month (so any solved-day medals are visible right away).
+    // month (so any solved-day medals are visible right away). With a filter
+    // on, a day at that level.
+    if (level !== 'all' && selectInMonth(newMonth, level)) return;
     if (newMonth === todayMonth) {
       setSelectedDate(todayKey);
     } else {
@@ -2926,6 +2981,35 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
         </button>
       </div>
 
+      {/* Difficulty filter */}
+      <div role="group" aria-label="Filter by difficulty"
+           className="grid grid-cols-4 bg-white border border-stone-300 rounded-md overflow-hidden mb-2">
+        {['all', ...DIFFICULTY_ORDER].map((lv, i) => {
+          const on = level === lv, stars = DIFFICULTY_TIERS[lv]?.stars;
+          return (
+            <button key={lv} type="button" aria-pressed={on} onClick={() => pickLevel(lv)}
+              className={`min-h-[44px] py-1 text-[13px] font-semibold leading-tight ${i ? 'border-l border-stone-200' : ''}
+                ${on ? 'bg-stone-800 text-white' : 'text-stone-800 hover:bg-stone-50'}`}>
+              {stars ? DIFFICULTY_TIERS[lv].label : 'All'}
+              {stars && (
+                <span aria-hidden="true" className={`block text-[10px] ${on ? 'text-white' : 'text-red-600'}`}>{'★'.repeat(stars)}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex items-center justify-between gap-2 min-h-[28px] mb-2 px-1 text-[12px] text-stone-600 tabular-nums">
+        <span aria-live="polite">
+          {monthCount[level].n} {level === 'all' ? '' : `${level} `}{monthCount[level].n === 1 ? 'puzzle' : 'puzzles'}, {monthCount[level].open} not played
+        </span>
+        {level !== 'all' && (
+          <button type="button" onClick={() => jumpToUnplayed(level, selectedDate > todayKey ? todayKey : selectedDate)}
+            className="py-1.5 font-semibold text-red-700 hover:text-red-900">
+            Next unplayed {level} ›
+          </button>
+        )}
+      </div>
+
       {/* Weekday headers */}
       <div className="grid grid-cols-7 gap-1.5 mb-1.5 px-1">
         {['S','M','T','W','T','F','S'].map((d, i) => (
@@ -2940,7 +3024,8 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
       <div className="grid grid-cols-7 gap-1.5 px-1" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         {monthCells.map((cell, idx) => {
           if (!cell) return <div key={`empty-${idx}`} className="aspect-square" />;
-          const { day, dateKey } = cell;
+          const { day, dateKey, level: dayLevel } = cell;
+          const off = level !== 'all' && dayLevel !== level;  // filtered out: faded, still tappable
           const result = myResults[dateKey];
           const isToday = dateKey === todayKey;
           const isFuture = dateKey > todayKey;
@@ -2963,11 +3048,13 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
             boxShadow: shadows.length ? shadows.join(', ') : undefined,
             transform: isSelected ? 'scale(1.08)' : undefined,
             zIndex: isSelected ? 1 : undefined,
+            opacity: off ? 0.22 : undefined,
             touchAction: 'manipulation',
           };
 
           const label = `${dateKey}`
             + (solved ? ' solved' : isToday ? ' today' : isFuture ? ' future' : '')
+            + (dayLevel ? ` ${dayLevel}` : '')
             + (medal ? ` ${RANK_WORD[medal]} of ${playerCount(dateKey)} players` : '');
 
           return (
@@ -2976,9 +3063,14 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
               aria-label={label}
               style={inlineStyle}
               className={`aspect-square rounded-md text-sm font-medium
-                          flex items-center justify-center relative select-none
+                          flex flex-col items-center justify-center leading-none relative select-none
                           transition-transform duration-100 ${stateClass}`}>
               {day}
+              {dayLevel && (
+                <span aria-hidden="true" className={`text-[8px] leading-none mt-[3px] ${solved ? 'text-white' : 'text-red-600'}`}>
+                  {'★'.repeat(DIFFICULTY_TIERS[dayLevel].stars)}
+                </span>
+              )}
               {medal && (
                 <span aria-hidden="true"
                   className="absolute"
@@ -3023,6 +3115,10 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
         <span className="flex items-center gap-1">
           <span aria-hidden="true">🥇🥈🥉</span>
           <span>daily rank</span>
+        </span>
+        <span className="flex items-center gap-1">
+          <span aria-hidden="true" className="text-red-600">★</span>
+          <span>difficulty</span>
         </span>
       </div>
 
@@ -3505,7 +3601,7 @@ function PlayedTable({ currentName, onBack, onOpenDate }) {
   );
 }
 
-function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange, onOpenArchive }) {
+function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange, onOpenArchive, onOpenSets }) {
   // All aggregation happens server-side (stats_page RPC, cached ~10 min on
   // the server); this just reshapes the result into what the cards draw.
   // Two views: Me (this player's own numbers) and Everyone (community stats
@@ -3584,7 +3680,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
     };
   }, [raw]);
 
-  const toggle = (
+  const toggle = (<>
     <div role="tablist" aria-label="Whose stats" className="grid grid-cols-2 gap-1 p-1 mb-3 rounded-lg bg-stone-200/70">
       {[['me', 'Me'], ['everyone', 'Everyone']].map(([k, l]) => (
         <button key={k} role="tab" aria-selected={tab === k} onClick={() => onViewChange(k)}
@@ -3594,7 +3690,15 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
         </button>
       ))}
     </div>
-  );
+    <button type="button" onClick={onOpenSets}
+      className="w-full flex items-center justify-between gap-3 text-left bg-white border border-stone-200 rounded-md px-3 py-2.5 mb-3 hover:bg-stone-50">
+      <span>
+        <span className="block text-[13px] font-bold text-stone-900">Set database</span>
+        <span className="block text-[12px] text-stone-600">All 1,080 sets, how often each comes up and which you've found</span>
+      </span>
+      <span aria-hidden="true" className="text-red-700 text-lg leading-none">›</span>
+    </button>
+  </>);
 
   if (tab === 'me') {
     if (days === undefined || me === undefined || !stats) {
@@ -3923,6 +4027,465 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
       <p className="text-center text-[10px] text-stone-400 mt-1">
         Live from every finished puzzle · set types decoded from tap history
       </p>
+    </main>
+  );
+}
+
+// ===== Set database =====
+// All 1,080 possible SETs: how often each has come up in a daily puzzle, when
+// this player found it, and where in the solve people tend to find it. Boards
+// come from the puzzle generator (about 1ms each), so the counts are always
+// current and need no query. Finds for one SET are read when its page opens.
+// Today's puzzle is left out until this player has solved it.
+const SETDB_FIRST_DAY = '2026-05-18';  // the first daily puzzle
+const SETDB_COLORS = ['red', 'green', 'purple'];
+const SETDB_ATTRS = ['color', 'shape', 'shading', 'number'];
+const SETDB_POW = [27, 9, 3, 1];
+const setCardId = (c) => SETDB_COLORS.indexOf(c.color) * 27 + SHAPES.indexOf(c.shape) * 9
+  + SHADINGS.indexOf(c.shading) * 3 + c.number - 1;
+const setCardOf = (id) => ({ color: SETDB_COLORS[Math.floor(id / 27)], shape: SHAPES[Math.floor(id / 9) % 3],
+  shading: SHADINGS[Math.floor(id / 3) % 3], number: id % 3 + 1 });
+const setDigit = (id, m) => Math.floor(id / m) % 3;
+const setThird = (a, b) => SETDB_POW.reduce((n, m) => n + ((6 - setDigit(a, m) - setDigit(b, m)) % 3) * m, 0);
+const setKeyOf = (ids) => [...ids].sort((x, y) => x - y).join('-');
+const setCardName = (id) => { const c = setCardOf(id); return `${c.number} ${c.shading} ${c.color} ${c.shape}`; };
+const setSetName = (ids) => ids.map(setCardName).join(', ');
+
+const SETDB_ALL = (() => {
+  const out = [];
+  for (let a = 0; a < 81; a++) for (let b = a + 1; b < 81; b++) {
+    const c = setThird(a, b);
+    if (c > b) {
+      const diffs = SETDB_ATTRS.filter((_, i) => setDigit(a, SETDB_POW[i]) !== setDigit(b, SETDB_POW[i]));
+      out.push({ key: `${a}-${b}-${c}`, ids: [a, b, c], k: diffs.length, diffs });
+    }
+  }
+  return out;
+})();
+
+// { set key: [{ date, idx }] }, newest first. idx = where its cards sat on the board.
+const _setDays = {};
+function setAppearances(lastDay) {
+  const out = {};
+  for (let d = lastDay; d >= SETDB_FIRST_DAY; d = addDaysKey(d, -1)) {
+    _setDays[d] ||= (() => {
+      const p = generateDailyPuzzle(d);
+      return p.sets.map((s) => ({ key: setKeyOf(s.map((i) => setCardId(p.cards[i]))), idx: s.join('-') }));
+    })();
+    for (const { key, idx } of _setDays[d]) (out[key] ||= []).push({ date: d, idx });
+  }
+  return out;
+}
+
+// Share of finds made 1st, 2nd ... 6th, for SETs with 1-4 attributes changing
+// (all daily puzzles, May 18 - Dec 21, 2026). The comparison line on a SET's page.
+const SETDB_TYPE_ORDER = {
+  1: [6236, 3398, 1904, 1298, 957, 869], 2: [9204, 8601, 7361, 6014, 5280, 5033],
+  3: [6542, 8598, 9519, 9911, 9922, 9941], 4: [1386, 2771, 4584, 6145, 7209, 7525],
+};
+const SETDB_MIN_FINDS = 20;
+const SETDB_TINT = ['#dedbd8', '#fde9a9', '#fbcb4a', '#e08a0b', '#8f4a04'];
+const SETDB_CARD_TINT = ['#ffffff', '#fef3c7', '#fcdf82', '#f9c33a', '#ef9f14'];
+const SETDB_SECTIONS = [null, ['One thing changes', 4, 9], ['Two things change', 2, 18],
+  ['Three things change', 2, 18], ['Everything changes', 1, 36]];
+const seenText = (n) => (n === 0 ? 'Never seen' : `Seen ${n}×`);
+const seenTitle = (n) => (n === 0 ? 'Never in a daily puzzle' : n === 1 ? 'Seen once' : `Seen ${n} times`);
+const groupName = (diffs) => {
+  if (diffs.length === 4) return 'All four';
+  if (diffs.length === 3) return `Same ${SETDB_ATTRS.find((a) => !diffs.includes(a))}`;
+  const s = diffs.join(' + ');
+  return s[0].toUpperCase() + s.slice(1);
+};
+
+function SetTile({ s, onOpen }) {
+  return (
+    <button type="button" onClick={() => onOpen(s.key)}
+      aria-label={`${setSetName(s.ids)}. ${seenText(s.days.length)}${s.found ? '' : ', not found yet'}`}
+      className="min-w-0 bg-white border border-stone-200 rounded-md px-[5px] pt-1.5 pb-1 text-center hover:border-stone-400">
+      <span className="grid grid-cols-3 gap-[3px]" style={s.found ? undefined : { opacity: 0.28, filter: 'grayscale(1)' }}>
+        {s.ids.map((id) => <MiniCard key={id} card={setCardOf(id)} />)}
+      </span>
+      <span className="block text-[11px] text-stone-600 mt-1 tabular-nums">{seenText(s.days.length)}</span>
+    </button>
+  );
+}
+
+function SetTint({ label, items }) {
+  return (
+    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[12px] text-stone-600 tabular-nums">
+      <span>{label}</span>
+      {items.map(([bg, l]) => (
+        <span key={l} className="inline-flex items-center gap-1">
+          <span className="w-3 h-3 border border-stone-300" style={{ background: bg }} />{l}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SetList({ sets, view, setView, onOpen }) {
+  const { type, show, sort, n } = view;
+  const list = useMemo(() => {
+    const lastFound = (s) => s.found ? s.days.find((d) => d.solved).date : '';
+    return sets
+      .filter((s) => (!type || s.k === type)
+        && (show === 'all' || (show === 'mine' && s.found) || (show === 'missing' && !s.found)
+          || (show === 'never' && !s.days.length)))
+      .sort((x, y) => sort === 'recent' ? (lastFound(y) > lastFound(x) ? 1 : lastFound(y) < lastFound(x) ? -1 : 0)
+        : (sort === 'most' ? 1 : -1) * (y.days.length - x.days.length));
+  }, [sets, type, show, sort]);
+  const select = 'flex-1 min-w-0 h-11 px-2 text-[14px] border border-stone-300 rounded-md bg-white text-stone-900';
+  return (
+    <>
+      <div className="text-[12px] text-stone-600 mb-1.5">How many attributes change</div>
+      <div className="grid grid-cols-5 bg-white border border-stone-300 rounded-md overflow-hidden">
+        {[0, 1, 2, 3, 4].map((k) => {
+          const g = k ? sets.filter((s) => s.k === k) : sets;
+          const on = type === k;
+          return (
+            <button key={k} type="button" aria-pressed={on} onClick={() => setView({ type: k, n: 60 })}
+              className={`min-h-[48px] py-1.5 tabular-nums ${k ? 'border-l border-stone-200' : ''}
+                ${on ? 'bg-red-700 text-white' : 'text-stone-900 hover:bg-stone-50'}`}>
+              <span className="block text-[14px] font-bold">{k || 'All'}</span>
+              <span className="block text-[11px]">{k ? `${g.filter((s) => s.found).length}/${g.length}` : 'sets'}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex gap-2 my-2.5">
+        <select aria-label="Which sets" value={show} onChange={(e) => setView({ show: e.target.value, n: 60 })} className={select}>
+          <option value="all">All sets</option><option value="mine">Ones I've found</option>
+          <option value="missing">Ones I'm missing</option><option value="never">Never in a daily</option>
+        </select>
+        <select aria-label="Sort" value={sort} onChange={(e) => setView({ sort: e.target.value, n: 60 })} className={select}>
+          <option value="most">Most seen</option><option value="least">Least seen</option>
+          <option value="recent">Found most recently</option>
+        </select>
+      </div>
+      <div className="flex justify-between text-[12px] text-stone-600 mb-2 tabular-nums">
+        <span>{list.length.toLocaleString()} {list.length === 1 ? 'set' : 'sets'}</span><span>Faded = not found yet</span>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {list.slice(0, n).map((s) => <SetTile key={s.key} s={s} onOpen={onOpen} />)}
+      </div>
+      {list.length > n && (
+        <button type="button" onClick={() => setView({ n: n + 60 })}
+          className="w-full h-11 mt-2.5 border border-stone-300 rounded-md bg-white text-[13px] font-semibold text-stone-900 hover:bg-stone-50">
+          Show more
+        </button>
+      )}
+    </>
+  );
+}
+
+function SetGroups({ sets, view, setView, onOpen }) {
+  const groups = useMemo(() => {
+    const m = {};
+    for (const s of sets) (m[s.diffs.join('+')] ||= { key: s.diffs.join('+'), diffs: s.diffs, sets: [] }).sets.push(s);
+    for (const g of Object.values(m)) g.sets.sort((x, y) => y.days.length - x.days.length || y.found - x.found);
+    return Object.values(m);
+  }, [sets]);
+  const seen = view.mode === 'seen';
+  const cur = groups.find((g) => g.key === view.group);
+  if (cur) {
+    return (
+      <>
+        <button type="button" onClick={() => setView({ group: '' })}
+          className="block h-11 -mt-2 text-[13px] font-medium text-red-700 hover:text-red-900">‹ All groups</button>
+        <h3 className="text-[16px] font-bold text-stone-900">{groupName(cur.diffs)}</h3>
+        <div className="text-[13px] text-stone-600 mt-0.5 mb-2.5 tabular-nums">
+          {cur.sets.filter((s) => s.days.length).length} of {cur.sets.length} seen, {cur.sets.filter((s) => s.found).length} found by you
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {cur.sets.map((s) => <SetTile key={s.key} s={s} onOpen={onOpen} />)}
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-[13px] text-stone-600">Each square is one set</div>
+        <div role="group" aria-label="Color squares by" className="flex border border-stone-300 rounded-md overflow-hidden bg-white">
+          {[['seen', 'Times seen'], ['mine', 'Found by you']].map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={view.mode === k} onClick={() => setView({ mode: k })}
+              className={`h-11 px-3 text-[13px] font-semibold ${view.mode === k ? 'bg-stone-900 text-white' : 'text-stone-900'}`}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {seen ? <SetTint label="Times seen" items={SETDB_TINT.map((bg, i) => [bg, ['0', '1', '2', '3', '4+'][i]])} />
+        : <SetTint label="Found" items={[[SETDB_TINT[0], 'Not yet'], ['#b91c1c', 'Yes']]} />}
+      {[1, 2, 3, 4].map((k) => {
+        const [title, cols, cells] = SETDB_SECTIONS[k];
+        return (
+          <section key={k}>
+            <h3 className="text-[13px] font-bold text-stone-900 mt-3.5 mb-1.5">{title}</h3>
+            <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+              {groups.filter((g) => g.diffs.length === k).map((g) => {
+                const order = seen ? g.sets : [...g.sets].sort((x, y) => y.found - x.found);
+                const hits = g.sets.filter((s) => (seen ? s.days.length : s.found)).length;
+                return (
+                  <button key={g.key} type="button" onClick={() => setView({ group: g.key })}
+                    aria-label={`${groupName(g.diffs)}: ${hits} of ${g.sets.length} ${seen ? 'seen' : 'found by you'}`}
+                    className="min-w-0 min-h-[44px] text-left text-stone-900">
+                    <span className="flex justify-between gap-1 text-[12px] mb-1 whitespace-nowrap tabular-nums">
+                      <span>{groupName(g.diffs)}</span><span className="text-stone-600">{hits}/{g.sets.length}</span>
+                    </span>
+                    <span className="grid gap-px" style={{ gridTemplateColumns: `repeat(${cells}, minmax(0, 1fr))` }}>
+                      {order.map((s) => (
+                        <span key={s.key} className="h-2"
+                          style={{ background: seen ? SETDB_TINT[Math.min(4, s.days.length)] : s.found ? '#b91c1c' : SETDB_TINT[0] }} />
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+function SetCardChart({ sets, view, setView, onOpen }) {
+  const { a, b } = view;
+  const { by, use, lo, step } = useMemo(() => {
+    const m = {}, u = Array(81).fill(0);
+    for (const s of sets) { m[s.key] = s; for (const i of s.ids) u[i] += s.days.length; }
+    const low = Math.min(...u);
+    return { by: m, use: u, lo: low, step: (Math.max(...u) - low) / 5 || 1 };
+  }, [sets]);
+  const setOf = (x, y) => by[setKeyOf([x, y, setThird(x, y)])];
+  const trio = a !== null && b !== null ? setOf(a, b) : null;
+  const tap = (i) => {
+    if (a === null || b !== null) setView({ a: i, b: null });
+    else if (a === i) setView({ a: null, b: null });
+    else setView({ b: i });
+  };
+  const most = (l) => [...l].sort((x, y) => y.days.length - x.days.length);
+  let title, sub, tiles;
+  if (trio) {
+    const mine = trio.days.filter((d) => d.solved).length;
+    title = seenTitle(trio.days.length);
+    sub = !trio.days.length ? 'These three make a set, but it hasn’t come up yet.'
+      : mine ? `You've found it ${mine === 1 ? 'once' : `${mine} times`}.` : 'You haven’t found it yet.';
+    tiles = [trio];
+  } else if (a !== null) {
+    const own = sets.filter((s) => s.ids.includes(a));
+    title = setCardName(a);
+    sub = `${own.filter((s) => s.days.length).length} of its 40 sets have come up. Tap a second card to see the set they make.`;
+    tiles = most(own);
+  } else {
+    title = 'Most seen sets'; sub = 'Tap any card above to see its 40 sets.'; tiles = most(sets).slice(0, 12);
+  }
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-[5px]">
+        {[0, 1, 2].flatMap((c) => [1, 0, 2].map((sh) => (
+          <div key={`${c}${sh}`} className="grid grid-cols-3 gap-0.5">
+            {[2, 1, 0].flatMap((sd) => [0, 1, 2].map((n) => {
+              const i = c * 27 + sh * 9 + sd * 3 + n;
+              const on = trio ? trio.ids.includes(i) : i === a;
+              const lvl = a === null ? Math.floor((use[i] - lo) / step) : i === a ? 0 : setOf(a, i).days.length;
+              return (
+                <button key={i} type="button" onClick={() => tap(i)} aria-label={setCardName(i)} aria-pressed={on}
+                  className="relative h-[38px] sm:h-[46px] min-w-0 border border-stone-300 rounded-[3px] flex items-center"
+                  style={{ background: SETDB_CARD_TINT[Math.min(4, lvl)], opacity: trio && !on ? 0.35 : 1,
+                           boxShadow: on ? '0 0 0 2px #1d4ed8' : undefined, zIndex: on ? 1 : undefined }}>
+                  <span className="relative block w-full max-w-[44px] mx-auto" style={{ aspectRatio: CARD_ASPECT }}>
+                    <CardBody card={setCardOf(i)} />
+                  </span>
+                </button>
+              );
+            }))}
+          </div>
+        )))}
+      </div>
+      <div className="mt-2.5 mb-3.5">
+        <SetTint label={a === null ? 'Times in a set' : 'Times seen'}
+          items={SETDB_CARD_TINT.map((bg, i) => [bg, a === null ? `${Math.ceil(lo + i * step)}+` : ['0', '1', '2', '3', '4+'][i]])} />
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[15px] font-bold text-stone-900">{title}</h3>
+        {a !== null && (
+          <button type="button" onClick={() => setView({ a: null, b: null })}
+            className="h-11 -my-3 pl-3 text-[13px] font-semibold text-red-700 hover:text-red-900">Clear</button>
+        )}
+      </div>
+      <div className="text-[13px] text-stone-600 mt-0.5 mb-2.5">{sub}</div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {tiles.map((s) => <SetTile key={s.key} s={s} onOpen={onOpen} />)}
+      </div>
+    </>
+  );
+}
+
+function SetDetail({ s, places, onBack, onOpenDate }) {
+  // Where in the solve everyone found it, over every puzzle it was in.
+  const [order, setOrder] = useState(undefined);  // undefined = loading, null = failed
+  useEffect(() => {
+    let cancelled = false;
+    setOrder(undefined);
+    Promise.all(s.days.map((d) => Storage.loadDaySplits(d.date).then((rows) => {
+      const h = [0, 0, 0, 0, 0, 0];
+      for (const { splits } of rows || []) {
+        if (!Array.isArray(splits) || splits.length !== 6) continue;
+        const i = splits.findIndex((x) => [...x.idx].sort((p, q) => p - q).join('-') === d.idx);
+        if (i >= 0) h[i]++;
+      }
+      return h;
+    }))).then((hs) => { if (!cancelled) setOrder([0, 1, 2, 3, 4, 5].map((i) => hs.reduce((t, h) => t + h[i], 0))); })
+      .catch(() => { if (!cancelled) setOrder(null); });
+    return () => { cancelled = true; };
+  }, [s]);
+  const same = SETDB_ATTRS.filter((x) => !s.diffs.includes(x));
+  const total = order ? order.reduce((x, y) => x + y, 0) : 0;
+  const typ = SETDB_TYPE_ORDER[s.k], typTotal = typ.reduce((x, y) => x + y, 0);
+  const p = (order || []).map((v) => v / (total || 1)), q = typ.map((v) => v / typTotal);
+  const max = Math.max(...p, ...q);
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const solved = s.days.filter((d) => d.solved), hidden = s.days.length - solved.length;
+  const box = 'bg-white border border-stone-200 rounded-md mt-2.5';
+  return (
+    <>
+      <button type="button" onClick={onBack} className="block h-11 -mt-1 text-[13px] font-medium text-red-700 hover:text-red-900">‹ Set database</button>
+      <div role="img" aria-label={setSetName(s.ids)} className="grid grid-cols-3 gap-2">
+        {s.ids.map((id) => (
+          <div key={id} className="relative bg-white border border-stone-300 rounded-md" style={{ aspectRatio: CARD_ASPECT }}>
+            <CardBody card={setCardOf(id)} />
+          </div>
+        ))}
+      </div>
+      <h2 className="text-xl font-bold text-stone-900 mt-3.5" style={{ fontFamily: '"Georgia", serif' }}>{seenTitle(s.days.length)}</h2>
+      <div className="text-[13px] text-stone-600">
+        Different: {s.diffs.join(', ')}{same.length > 0 && `. Same: ${same.join(', ')}`}
+      </div>
+
+      {s.days.length > 0 && order === undefined && <div className={`${box} p-3 text-[13px] text-stone-500`}>Loading finds…</div>}
+      {order === null && <div className={`${box} p-3 text-[13px] text-stone-500`}>Couldn't load finds. Go back and open this set again.</div>}
+      {total >= SETDB_MIN_FINDS && (
+        <>
+          <div className={`${box} grid grid-cols-3 divide-x divide-stone-200 tabular-nums`}>
+            {[[(order.reduce((t, v, i) => t + v * (i + 1), 0) / total).toFixed(1), 'average place, out of 6'],
+              [pct(p[0]), 'of players found it first'], [pct(p[5]), 'of players found it last']].map(([v, l]) => (
+              <div key={l} className="px-3 py-2.5">
+                <div className="text-xl font-bold text-stone-900">{v}</div>
+                <div className="text-[11px] text-stone-600 leading-tight mt-0.5">{l}</div>
+              </div>
+            ))}
+          </div>
+          <div className={`${box} p-3`}>
+            <h3 className="text-[13px] font-bold text-stone-900">When players find it</h3>
+            <div className="text-[12px] text-stone-600 mt-0.5 tabular-nums">
+              {total.toLocaleString()} finds. Black line: all sets with {s.k} {s.k === 1 ? 'attribute' : 'attributes'} changing.
+            </div>
+            <div className="grid grid-cols-6 gap-2 mt-3 text-center text-[11px] tabular-nums">
+              {p.map((v, i) => (
+                <div key={i}>
+                  <div className="text-stone-900 mb-1">{pct(v)}</div>
+                  <div className="relative h-24 border-b border-stone-400">
+                    <div className="absolute inset-x-1 bottom-0" style={{ background: '#dc8a8a', height: `${v / max * 94}%` }} />
+                    <div className="absolute inset-x-0 h-0.5 bg-stone-900" style={{ bottom: `${q[i] / max * 94}%` }} />
+                  </div>
+                  <div className="text-stone-600 mt-1">{ordinal(i + 1)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      <div className={`${box} overflow-hidden text-[13px] tabular-nums`}>
+        <div className="flex justify-between px-3 py-2 text-[11px] font-semibold text-stone-600 bg-stone-50 border-b border-stone-300">
+          <span>{s.days.length ? 'Puzzle' : 'No daily puzzles yet'}</span>{solved.length > 0 && <span>You found it</span>}
+        </div>
+        {solved.map((d) => {
+          const at = (places[d.date] || []).findIndex((x) => x === d.idx);
+          return (
+            <button key={d.date} type="button" onClick={() => onOpenDate(d.date)}
+              className="w-full flex justify-between px-3 py-2.5 border-b border-stone-100 text-stone-900 hover:bg-stone-50">
+              <span>{shortWeekday(d.date)} {formatPlayedDate(d.date)}</span><span>{at >= 0 ? ordinal(at + 1) : 'Yes'}</span>
+            </button>
+          );
+        })}
+        {hidden > 0 && (
+          <div className="px-3 py-2.5 text-stone-600">
+            {solved.length ? `${hidden} more ${hidden === 1 ? 'puzzle' : 'puzzles'}` : `${hidden} ${hidden === 1 ? 'puzzle' : 'puzzles'}`} you haven't played
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function SetDatabase({ name, myResults, todayKey, onBack, onOpenDate }) {
+  const [view, patch] = useState({ tab: 'groups', type: 0, show: 'all', sort: 'most', n: 60, mode: 'seen', group: '', a: null, b: null });
+  const setView = (o) => patch((v) => ({ ...v, ...o }));
+  const [open, setOpen] = useState('');
+  const scrollRef = useRef(0);
+  const sets = useMemo(() => {
+    const days = setAppearances(myResults[todayKey] ? todayKey : addDaysKey(todayKey, -1));
+    return SETDB_ALL.map((s) => {
+      const d = (days[s.key] || []).map((x) => ({ ...x, solved: !!myResults[x.date] }));
+      return { ...s, days: d, found: d.some((x) => x.solved) };
+    });
+  }, [myResults, todayKey]);
+
+  // The order this player found each puzzle's SETs in: { date: [idx, ...] }
+  const [places, setPlaces] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    const add = (out, date, splits) => {
+      if (Array.isArray(splits)) out[date] = splits.map((x) => [...x.idx].sort((p, q) => p - q).join('-'));
+    };
+    Storage.loadPlayerSplits(name).catch(() => []).then((rows) => {
+      if (cancelled) return;
+      const out = {};
+      for (const [d, r] of Object.entries(lsListResults(name))) add(out, d, r?.splits);
+      for (const r of rows || []) add(out, r.date, r.splits);
+      setPlaces(out);
+    });
+    return () => { cancelled = true; };
+  }, [name]);
+
+  const openSet = (key) => {
+    scrollRef.current = window.scrollY;
+    Storage.noteEventDetail('ui_click', 'setdb_open_set');
+    setOpen(key);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  };
+  const closeSet = () => { setOpen(''); requestAnimationFrame(() => window.scrollTo(0, scrollRef.current)); };
+
+  const cur = open && sets.find((s) => s.key === open);
+  const found = sets.filter((s) => s.found).length;
+  const Tab = view.tab === 'list' ? SetList : view.tab === 'chart' ? SetCardChart : SetGroups;
+  return (
+    <main className="flex-1 p-3 max-w-md w-full mx-auto">
+      {cur ? <SetDetail s={cur} places={places} onBack={closeSet} onOpenDate={onOpenDate} /> : (
+        <>
+          <button type="button" onClick={onBack} className="block h-8 -mt-1 text-[13px] font-medium text-red-700 hover:text-red-900">‹ Stats</button>
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-xl font-bold text-stone-900" style={{ fontFamily: '"Georgia", serif' }}>Set database</h2>
+            <span className="text-[13px] text-stone-600 tabular-nums">
+              You've found <b className="text-stone-900">{found.toLocaleString()}</b> of 1,080
+            </span>
+          </div>
+          <div className="h-1.5 bg-stone-200 rounded-sm overflow-hidden mt-2">
+            <div className="h-full bg-red-700" style={{ width: `${found / 10.8}%` }} />
+          </div>
+          <p className="text-[12px] text-stone-600 mt-1.5 mb-3">Counts every daily puzzle since May 18, 2026.</p>
+          <div role="tablist" aria-label="View" className="grid grid-cols-3 bg-white border border-stone-300 rounded-md overflow-hidden mb-3.5">
+            {[['groups', 'Groups'], ['list', 'List'], ['chart', 'Card chart']].map(([k, l], i) => (
+              <button key={k} type="button" role="tab" aria-selected={view.tab === k}
+                onClick={() => { Storage.noteEventDetail('ui_click', `setdb_${k}`); setView({ tab: k, group: '' }); }}
+                className={`h-11 text-[13px] font-semibold ${i ? 'border-l border-stone-200' : ''}
+                  ${view.tab === k ? 'bg-red-700 text-white' : 'text-stone-900 hover:bg-stone-50'}`}>{l}</button>
+            ))}
+          </div>
+          <Tab sets={sets} view={view} setView={setView} onOpen={openSet} />
+        </>
+      )}
     </main>
   );
 }
@@ -7198,7 +7761,7 @@ export default function App() {
   const activeTab = (view === 'account' || view === 'switch') ? null
                   : view === 'archives' ? 'archives'
                   : view === 'leaderboard' ? 'leaderboard'
-                  : (view === 'stats' || view === 'played') ? 'stats'
+                  : (view === 'stats' || view === 'played' || view === 'sets') ? 'stats'
                   : view === 'survivor' ? 'survivor'
                   : view === 'playerStats' ? 'leaderboard'
                   : view === 'group' ? 'leaderboard'
@@ -7486,6 +8049,17 @@ export default function App() {
           view={statsView}
           onViewChange={setStatsView}
           onOpenArchive={() => { setView('played'); window.scrollTo(0, 0); }}
+          onOpenSets={() => { Storage.noteEventDetail('tab_view', 'sets'); setView('sets'); window.scrollTo(0, 0); }}
+        />
+      )}
+
+      {view === 'sets' && (
+        <SetDatabase
+          name={name}
+          myResults={myResults}
+          todayKey={todayKey}
+          onBack={() => { setView('stats'); window.scrollTo(0, 0); }}
+          onOpenDate={(d) => { setArchiveDate(d); setView('archives'); window.scrollTo(0, 0); }}
         />
       )}
 
