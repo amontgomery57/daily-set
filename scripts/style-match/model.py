@@ -58,7 +58,7 @@ def parse(rows, puz):
         g = np.log(np.clip(np.diff(np.r_[0, T]), .3, 600))
         has = isinstance(misses, list) and (c or 0) >= MISSES_SINCE
         wrong = rep = 0
-        fault = np.zeros(4)
+        fault = np.zeros(5)      # broken rule when only one is broken; last slot = two or more broken
         for m in misses or []:
             if m['type'] == 'dup':
                 rep += 1
@@ -68,9 +68,11 @@ def parse(rows, puz):
             bad = [len({k[a:b] for k in cs}) == 2 for a, b in ((0, 1), (1, 2), (2, 4), (4, 5))]
             if sum(bad) == 1:
                 fault[bad.index(True)] += 1
+            else:
+                fault[4] += 1
         n = np.nan
         y = [g[0] - g.mean(), g.std(), g[5] - g.mean(), np.log1p(wrong) if has else n, np.log1p(rep) if has else n, np.log(T[-1])]
-        out.append((pid, date, c or 0, X, M, y, fault if has else np.zeros(4)))
+        out.append((pid, date, c or 0, X, M, y, fault if has else np.zeros(5)))
     return out
 
 
@@ -118,7 +120,7 @@ def raw_estimates(D, idx, players, prior):
     for i in idx: by[D.p[i]].append(i)
     B, V, sp = [], [], []
     s2 = np.array([np.nanvar(D.Y[idx][:, j] - _pm(D, idx, j)) for j in range(5)])
-    pool = D.f[idx].sum(0) + 1; pool /= pool.sum()
+    tot = D.f[idx].sum(0); pool = tot[:4] + 1; pool /= pool.sum(); near = tot[:4].sum() / tot.sum()
     for q in players:
         ii = np.array(by[q])
         b, C = fit(D.X[ii], D.M[ii], b0, prec)
@@ -126,11 +128,12 @@ def raw_estimates(D, idx, players, prior):
         Y = D.Y[ii][:, :5]; n = np.isfinite(Y).sum(0)
         m = np.where(n > 0, np.nansum(Y, 0) / np.maximum(n, 1), np.nan)
         v = np.where(n > 0, s2 / np.maximum(n, 1), np.inf)
-        k = D.f[ii].sum(0); N = k.sum()
+        k = D.f[ii].sum(0); T = k.sum(); k = k[:4]; N = k.sum()
         fr = k / N if N else pool * np.nan
         # picks within a game are related, so count them at half weight
         fv = pool * (1 - pool) / (N / 2) if N else np.full(4, np.inf)
-        B.append([*h, *m, *fr]); V.append([*hv, *v, *fv]); sp.append(np.mean(D.Y[ii][:, 5]))
+        nr, nv = (N / T, near * (1 - near) / (T / 2)) if T else (np.nan, np.inf)
+        B.append([*h, *m, *fr, nr]); V.append([*hv, *v, *fv, nv]); sp.append(np.mean(D.Y[ii][:, 5]))
     return np.array(B, float), np.array(V, float), np.array(sp)
 
 
@@ -147,31 +150,46 @@ def choice_prior(D, idx, reg):
     return b0, np.eye(14) * .25     # weak prior; the real shrinking happens in posterior()
 
 
+def true_var(b, V):
+    """Paule-Mandel estimate of how much players really differ, robust to a few very noisy ones."""
+    f = lambda t: (lambda w: (w * (b - (w * b).sum() / w.sum()) ** 2).sum() - (len(b) - 1))(1 / (V + t))
+    lo, hi = 0.0, 4 * b.var(ddof=1)
+    if f(0) <= 0:
+        return 0.0
+    for _ in range(60):
+        m = (lo + hi) / 2
+        lo, hi = (m, hi) if f(m) > 0 else (lo, m)
+    return m
+
+
 def posterior(B, V, sp, reg, cols, scale=False):
-    """Shrink each number toward the typical regular by how noisy it is. Speed is removed from
-    the rhythm and mistake measures. Returns standardized means, variances and reliabilities; with
-    scale=True also the value of a typical regular and the size of one unit, in original terms."""
+    """Shrink each number toward the typical regular by how noisy it is, after removing the
+    player's usual speed. Returns standardized means, variances and weights; with scale=True
+    also the value of a typical regular and the size of one unit, in original terms."""
     B, V = B[:, cols].copy(), V[:, cols]
     # speeds outside the regulars' range are held at its edge
     lo, hi = np.percentile(sp[reg], [2, 98]); z = np.clip(sp, lo, hi) - sp[reg].mean(); Q = np.c_[np.ones(len(sp)), z, z ** 2]
     Z, W, R = np.zeros(B.shape), np.zeros(B.shape), np.zeros(B.shape[1])
     base, unit = np.zeros(B.shape[1]), np.zeros(B.shape[1])
-    for j, c in enumerate(cols):
+    for j in range(len(cols)):
         ok = np.isfinite(B[:, j]) & np.isfinite(V[:, j]); r = reg[ok[reg]]
-        if c >= 13:
-            w = 1 / (V[r, j] + np.var(B[r, j])); A = Q[r]
-            q = np.linalg.solve((A * w[:, None]).T @ A, (A * w[:, None]).T @ B[r, j])
-            B[ok, j] -= Q[ok] @ q; base[j] = q[0]
-        mu = B[r, j].mean(); tau = max(B[r, j].var(ddof=1) - V[r, j].mean(), .05 * B[r, j].var(ddof=1))
+        b, v, A = B[r, j], V[r, j], Q[r]
+        tau = true_var(b, v)
+        for _ in range(3):
+            w = 1 / (v + max(tau, 1e-6))
+            q = np.linalg.solve((A * w[:, None]).T @ A, (A * w[:, None]).T @ b)
+            res = B[:, j] - Q @ q
+            tau = true_var(res[r], v)
+        tau = max(tau, .02 * b.var())
         k = np.where(ok, tau / (tau + np.where(ok, V[:, j], 1)), 0)
-        Z[:, j] = np.where(ok, k * (np.where(ok, B[:, j], mu) - mu), 0) / tau ** .5
+        Z[:, j] = np.where(ok, k * np.nan_to_num(res), 0) / tau ** .5
         W[:, j] = 1 - k
-        R[j] = tau / (tau + V[r, j].mean())
-        base[j] += mu; unit[j] = tau ** .5
+        R[j] = k[reg].mean(); base[j] = q[0]; unit[j] = tau ** .5
     return (Z, W, R, base, unit) if scale else (Z, W, R)
 
 
 CAP = 16.0   # soft cap: a gap on one trait can never add more than this (4 units, squared)
+UNC = 0.5    # how much of the uncertainty counts as distance; 0.5 leaves short histories unbiased
 
 
 def soft(q):
@@ -180,7 +198,7 @@ def soft(q):
 
 
 def dist2(Z, W, w):
-    """Expected squared difference between true habits, given what each player's games show."""
-    d = (soft((Z[:, None] - Z[None]) ** 2 + W[:, None] + W[None]) * w).sum(2)
+    """Squared difference between two players' habits, with an allowance for uncertainty."""
+    d = (soft((Z[:, None] - Z[None]) ** 2 + UNC * (W[:, None] + W[None])) * w).sum(2)
     np.fill_diagonal(d, 0)
     return d
