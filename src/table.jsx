@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { GameCard, MiniCard, SharedSvgDefs, cleanName, makeAutoName, missReason, nameIsBlocked } from './App.jsx'
 import { MAX_PLAYERS, setsOn, third } from './tablegame.js'
-import { Room, newCode, store } from './tableroom.js'
+import { Lobby, Room, newCode, store } from './tableroom.js'
 
 // ===== Live table =====
 // SET with a real 81-card deck, each player on their own device. Rules are in
@@ -18,7 +18,7 @@ const DECK = Array.from({ length: 81 }, (_, n) => ({
 }));
 
 const ERRORS = {
-  not_found: 'Nobody is at that table. Check the code, and that whoever started it still has it open.',
+  not_found: 'That table has closed. Pick another or start your own.',
   full: `This table is full (${MAX_PLAYERS} players).`,
   bad_name: "That name can't be used. Try another.",
 };
@@ -73,7 +73,7 @@ function Seat({ p, me, lead, justFound, onRemove }) {
   );
 }
 
-function Frame({ code, onLeave, children }) {
+function Frame({ onLeave, children }) {
   return (
     <div className="min-h-screen bg-stone-50 text-stone-800 flex flex-col">
       <SharedSvgDefs />
@@ -82,7 +82,7 @@ function Frame({ code, onLeave, children }) {
           <h1 className="text-base sm:text-lg font-semibold leading-tight" style={serif}>
             The Daily <span className="italic">SET</span> Puzzle
           </h1>
-          <p className="text-[12px] text-red-100">{code ? `Live table ${code}` : 'Live table'}</p>
+          <p className="text-[12px] text-red-100">Live table</p>
           {onLeave && (
             <button type="button" onClick={onLeave}
               className="absolute right-3 top-1/2 -translate-y-1/2 h-9 px-3 text-[13px] font-semibold border border-white/60 rounded-md">
@@ -99,9 +99,52 @@ function Frame({ code, onLeave, children }) {
 const primary = 'h-11 px-5 bg-red-700 hover:bg-red-800 text-white rounded-md font-semibold text-[15px] disabled:opacity-50';
 const plain = 'h-11 px-4 bg-white border border-stone-300 hover:bg-stone-50 text-stone-800 rounded-md font-semibold text-[14px]';
 
+// Open tables, as announced by their hosts.
+function OpenTables({ busy, onJoin }) {
+  const [lobby, setLobby] = useState(null);
+  useEffect(() => { const l = new Lobby(); setLobby(l); return () => l.close(); }, []);
+  return lobby && <OpenTablesList lobby={lobby} busy={busy} onJoin={onJoin} />;
+}
+function OpenTablesList({ lobby, busy, onJoin }) {
+  const { ready, online, tables } = useSyncExternalStore(lobby.subscribe, lobby.snapshot);
+  const open = tables.filter((t) => t.names.length);
+  if (!open.length) {
+    return (
+      <p className="text-[15px] text-stone-600 border-t border-stone-300 py-4">
+        {ready ? 'No tables are open right now. Start one and it will show up here for everyone.'
+          : online ? 'Looking for tables…' : 'Connecting…'}
+      </p>
+    );
+  }
+  return (
+    <ul className="border-b border-stone-300">
+      {open.map((t) => {
+        const names = t.names.map(cleanName);
+        const n = t.names.length + t.bots;
+        const who = names.slice(0, 4).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '')
+          + (t.bots ? `, ${t.bots} computer ${t.bots === 1 ? 'player' : 'players'}` : '');
+        return (
+          <li key={t.code} className="flex items-center gap-3 border-t border-stone-300 py-2.5">
+            <div className="flex-1 min-w-0">
+              <div className="font-semibold text-[15px] truncate">{names[0]}&rsquo;s table</div>
+              <div className="text-[13px] text-stone-600 leading-snug break-words">{who}</div>
+              <div className="text-[13px] text-stone-600">
+                {t.status === 'playing' ? `Playing, ${t.left} cards left in the deck` : t.status === 'done' ? 'Between games' : 'Waiting to deal'}
+              </div>
+            </div>
+            <button type="button" disabled={busy || n >= MAX_PLAYERS} className={`${plain} flex-shrink-0 disabled:opacity-50`}
+              aria-label={`Join ${names[0]}'s table`} onClick={() => onJoin(t.code)}>
+              {n >= MAX_PLAYERS ? 'Full' : 'Join'}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function Door({ initialCode, onEnter }) {
   const [name, setName] = useState(() => store.get('daily-set:player-name') || makeAutoName());
-  const [code, setCode] = useState(initialCode || '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async (table) => {
@@ -117,32 +160,25 @@ function Door({ initialCode, onEnter }) {
     setError(ERRORS[status] || OFFLINE);
     setBusy(false);
   };
-  const join = () => (code.trim().length === 4 ? go(code.trim()) : setError('Table codes are 4 characters.'));
-  const field = 'h-11 w-full px-3 border border-stone-300 rounded-md bg-white text-[16px]';
   return (
     <Frame>
-      <main className="w-full max-w-sm mx-auto p-4 pt-6">
-        <h2 className="text-2xl font-bold" style={serif}>{initialCode ? `Join table ${initialCode}` : 'Play with a full deck'}</h2>
+      <main className="w-full max-w-md mx-auto p-4 pt-6">
+        <h2 className="text-2xl font-bold" style={serif}>Play with a full deck</h2>
         <p className="text-[15px] text-stone-600 mt-1 mb-5 leading-snug">
           Everyone plays the same cards at once. Spot a SET first and it goes in your pile. Most SETs when the deck runs out wins.
         </p>
         <label htmlFor="tname" className="block text-[13px] font-semibold mb-1">Your name</label>
-        <input id="tname" className={field} value={name} maxLength={20} autoComplete="off" onChange={(e) => { setName(e.target.value); setError(''); }} />
-        {!initialCode && (
-          <>
-            <button type="button" disabled={busy} className={`${primary} w-full mt-4`} onClick={() => go(null)}>Start a table</button>
-            <label htmlFor="tcode" className="block text-[13px] font-semibold mb-1 mt-7">Have a table code?</label>
-          </>
+        <input id="tname" className="h-11 w-full px-3 border border-stone-300 rounded-md bg-white text-[16px]" value={name} maxLength={20}
+          autoComplete="off" onChange={(e) => { setName(e.target.value); setError(''); }} />
+        {initialCode && (
+          <button type="button" disabled={busy} className={`${primary} w-full mt-4`} onClick={() => go(initialCode)}>Join this table</button>
         )}
-        <form onSubmit={(e) => { e.preventDefault(); join(); }} className={initialCode ? 'mt-4' : 'flex gap-2'}>
-          {!initialCode && (
-            <input id="tcode" className={`${field} uppercase tracking-widest`} value={code} maxLength={4} autoComplete="off" autoCapitalize="characters"
-              onChange={(e) => { setCode(e.target.value.toUpperCase()); setError(''); }} />
-          )}
-          <button type="submit" disabled={busy} className={initialCode ? `${primary} w-full` : plain}>Join</button>
-        </form>
-        <p className="text-[14px] text-red-700 mt-3 min-h-[20px]" aria-live="polite">{error}</p>
-        {initialCode && <a href="/table" className="text-[14px] font-semibold text-red-700">Start a new table instead</a>}
+        <p className="text-[14px] text-red-700 mt-2 min-h-[20px]" aria-live="polite">{busy ? '' : error}</p>
+        <h3 className="text-lg font-bold mt-3 mb-2" style={serif}>{initialCode ? 'Other open tables' : 'Open tables'}</h3>
+        <OpenTables busy={busy} onJoin={go} />
+        <button type="button" disabled={busy} className={`${initialCode ? plain : primary} w-full mt-4`} onClick={() => go(null)}>
+          {busy ? 'One moment…' : 'Start a table'}
+        </button>
       </main>
     </Frame>
   );
@@ -244,7 +280,7 @@ function Table({ room, onLeft }) {
   const nameOf = (p) => (p.id === me ? 'You' : cleanName(p.name));
 
   return (
-    <Frame code={code} onLeave={leave}>
+    <Frame onLeave={leave}>
       <main className="w-full max-w-5xl mx-auto px-2 sm:px-4 pt-3 pb-6 flex-1">
         <div className="grid gap-x-1 sm:gap-x-4 gap-y-2 grid-cols-[50px_minmax(0,1fr)_50px] sm:grid-cols-[96px_minmax(0,1fr)_96px]">
           <div className="col-span-3 grid gap-x-2 gap-y-2 justify-center px-1"
@@ -256,9 +292,8 @@ function Table({ room, onLeft }) {
           <section aria-label="Table" className="rounded-[22px] sm:rounded-[28px] border-4 sm:border-[6px] border-[#CDB48A] bg-[#F3ECDF] px-1.5 py-3 sm:p-4 flex flex-col justify-center" style={{ minHeight: 300 }}>
             {game.status === 'lobby' && (
               <div className="text-center px-1 py-4">
-                <p className="text-[13px] text-stone-600">Table code</p>
-                <p className="text-4xl font-bold tracking-[0.15em] pl-[0.15em]" style={mono}>{code}</p>
-                <p className="text-[13px] text-stone-600 mt-1 mb-4">{window.location.host}/t/{code}</p>
+                <h2 className="text-xl font-bold break-words" style={serif}>{amHost ? 'Your table is open' : `${hostName}\u2019s table`}</h2>
+                <p className="text-[14px] text-stone-600 mt-1 mb-4 leading-snug">Anyone can join from the list of open tables, now or after the deal.</p>
                 <div className="flex flex-wrap justify-center gap-2">
                   <Invite code={code} />
                   {amHost && <button type="button" className={plain} onClick={() => act('bot')}>Add a computer player</button>}
@@ -363,7 +398,8 @@ export default function LiveTable({ initialCode }) {
     setCode(r.code); setRoom(r);
     window.history.replaceState(null, '', `/t/${r.code}`);
   };
+  const left = () => { setRoom(null); setCode(null); window.history.replaceState(null, '', '/table'); };
   if (checking) return <Frame><p className="text-center text-stone-500 p-10">Finding the table…</p></Frame>;
-  if (room) return <Table key={code} room={room} onLeft={() => setRoom(null)} />;
+  if (room) return <Table key={code} room={room} onLeft={left} />;
   return <Door key={code || ''} initialCode={code} onEnter={enter} />;
 }

@@ -24,6 +24,64 @@ export function myId() {
 }
 const LETTERS = 'BCDFGHJKMNPQRSTVWXYZ23456789';  // no vowels: codes can't spell words
 export const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => LETTERS[b % LETTERS.length]).join('');
+// Every open table announces itself on one shared channel, which is what the
+// list of open tables listens to. Nothing is stored: a table that stops
+// announcing drops off the list.
+const LOBBY = 'realtime:mp:lobby';
+const LISTED_MS = 10000;
+const joinMsg = (topic, ref) => JSON.stringify({ topic, event: 'phx_join', ref, join_ref: ref,
+  payload: { config: { broadcast: { ack: false, self: false }, presence: { key: '' }, postgres_changes: [], private: false } } });
+const castMsg = (topic, join, ref, payload) => JSON.stringify({ topic, event: 'broadcast', ref, join_ref: join,
+  payload: { type: 'broadcast', event: 'm', payload } });
+
+export class Lobby {
+  constructor() {
+    this.tables = new Map(); this.closed = false; this.online = false; this.listeners = new Set();
+    this.snap = { online: false, ready: false, tables: [] };
+    this.connect();
+    this.timer = setInterval(() => {
+      for (const [k, t] of this.tables) if (Date.now() - t.at > LISTED_MS) this.tables.delete(k);
+      this.changed();
+    }, 1000);
+  }
+  subscribe = (f) => { this.listeners.add(f); return () => this.listeners.delete(f); };
+  snapshot = () => this.snap;
+  changed() {
+    const tables = [...this.tables.values()].sort((a, b) => a.since - b.since);
+    // ready: connected long enough that every open table has had time to answer
+    this.snap = { online: this.online, ready: this.online && Date.now() - this.asked > 1500, tables };
+    this.listeners.forEach((f) => f());
+  }
+  connect() {
+    const ws = this.ws = new WebSocket(`${WS}?apikey=${KEY}&vsn=1.0.0`);
+    ws.onopen = () => ws.send(joinMsg(LOBBY, '1'));
+    ws.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.topic !== LOBBY) return;
+      if (m.event === 'phx_reply' && m.ref === '1' && m.payload?.status === 'ok') {
+        this.online = true; this.asked = Date.now();
+        ws.send(castMsg(LOBBY, '1', '2', { t: 'who' }));
+        this.beat = setInterval(() => ws.readyState === 1 &&
+          ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: '3' })), 25000);
+        this.changed();
+      }
+      const p = m.event === 'broadcast' && m.payload?.event === 'm' ? m.payload.payload : null;
+      if (p?.t === 'closed') { this.tables.delete(p.code); this.changed(); }
+      if (p?.t === 'table' && typeof p.code === 'string' && /^[A-Z0-9]{4}$/.test(p.code) && Array.isArray(p.names) && this.tables.size < 100) {
+        const old = this.tables.get(p.code);
+        this.tables.set(p.code, { code: p.code, status: p.status, left: Number(p.left) || 0, bots: Number(p.bots) || 0,
+          names: p.names.slice(0, 30).map((n) => String(n).slice(0, 20)), since: old?.since || Date.now(), at: Date.now() });
+        this.changed();
+      }
+    };
+    ws.onclose = () => {
+      clearInterval(this.beat); this.online = false; if (this.closed) return;
+      this.changed(); this.retry = setTimeout(() => this.connect(), 2000);
+    };
+  }
+  close() { this.closed = true; clearInterval(this.timer); clearInterval(this.beat); clearTimeout(this.retry); this.ws.close(1000); }
+}
+
 const saveKey = (code) => `daily-set:table:${code}`;
 
 export class Room {
@@ -50,11 +108,16 @@ export class Room {
     const topic = `realtime:mp:${this.code}`;
     const ws = this.ws = new WebSocket(`${WS}?apikey=${KEY}&vsn=1.0.0`);
     ws.onopen = () => {
-      ws.send(JSON.stringify({ topic, event: 'phx_join', ref: '1', join_ref: '1',
-        payload: { config: { broadcast: { ack: false, self: false }, presence: { key: '' }, postgres_changes: [], private: false } } }));
+      ws.send(joinMsg(topic, '1'));
+      ws.send(joinMsg(LOBBY, 'L'));
     };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.topic === LOBBY) {
+        if (m.event === 'phx_reply' && m.ref === 'L') { this.listed = m.payload?.status === 'ok'; this.announce(); }
+        if (m.event === 'broadcast' && m.payload?.payload?.t === 'who') this.announce();
+        return;
+      }
       if (m.topic !== topic) return;
       if (m.event === 'phx_reply' && m.ref === '1') {
         this.online = m.payload?.status === 'ok'; this.changed();
@@ -63,19 +126,25 @@ export class Room {
       if (m.event === 'broadcast' && m.payload?.event === 'm') this.receive(m.payload.payload || {});
     };
     ws.onclose = () => {
-      this.online = false; if (this.closed) return;
+      this.online = false; this.listed = false; if (this.closed) return;
       this.changed(); this.retry = setTimeout(() => this.connect(), 2000);
     };
   }
+  // Host only: put this table on the list of open tables.
+  announce() {
+    if (!this.hosting || !this.listed || this.ws.readyState !== 1) return;
+    const g = this.game, here = g.players.filter((p) => !p.gone && !p.away);
+    this.ws.send(castMsg(LOBBY, 'L', String(++this.ref), { t: 'table', code: this.code, status: g.status, left: g.deck.length,
+      names: here.filter((p) => !p.bot).map((p) => p.name), bots: here.filter((p) => p.bot).length }));
+  }
   send(msg) {
     if (this.ws.readyState !== 1 || !this.online) return false;
-    this.ws.send(JSON.stringify({ topic: `realtime:mp:${this.code}`, event: 'broadcast', ref: String(++this.ref), join_ref: '1',
-      payload: { type: 'broadcast', event: 'm', payload: { ...msg, from: this.me } } }));
+    this.ws.send(castMsg(`realtime:mp:${this.code}`, '1', String(++this.ref), { ...msg, from: this.me }));
     return true;
   }
   tell() { this.send({ t: 'game', game: this.game }); }
   // Host only: something changed, so show it here and tell everyone.
-  commit() { this.changed(); this.tell(); }
+  commit() { this.changed(); this.tell(); this.announce(); }
 
   receive(m) {
     if (m.t === 'game') { this.hear(m.game, m.from); return; }
@@ -126,7 +195,7 @@ export class Room {
         const away = this.ticks - (this.seen[p.id] ??= this.ticks) > PLAYER_SILENT;
         if (away !== p.away) { p.away = away; moved = true; }
       }
-      if (moved) { g.v++; this.commit(); } else if (this.ticks % 3 === 0) this.tell();
+      if (moved) { g.v++; this.commit(); } else if (this.ticks % 3 === 0) { this.tell(); this.announce(); }
       return;
     }
     if (!g.players.some((p) => p.id === this.me && !p.gone)) return;
@@ -198,6 +267,8 @@ export class Room {
         // Sent as the host for the last time; the new host carries on from it.
         this.send({ t: 'game', game: g });
         this.send({ t: 'handover', to: next.id });
+      } else if (this.listed && this.ws.readyState === 1) {
+        this.ws.send(castMsg(LOBBY, 'L', String(++this.ref), { t: 'closed', code: this.code }));
       }
     } else this.send({ t: 'leave' });
     store.set(saveKey(this.code), 'null');
