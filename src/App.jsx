@@ -8165,3 +8165,6 @@ export default function App() {
     </div>
   );
 }
+
+// Shared with the live table (table.jsx).
+export { GameCard, MiniCard, SharedSvgDefs, cleanName, makeAutoName, missReason, nameIsBlocked };

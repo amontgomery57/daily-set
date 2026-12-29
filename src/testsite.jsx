@@ -84,7 +84,7 @@ window.fetch = async (input, opts = {}) => {
   return reply(rows);
 };
 
-export function TestBar() {
+export function TestBar({ onTable }) {
   const startOver = () => {
     try { localStorage.clear(); } catch { /* ignore */ }
     window.location.replace('/');
@@ -100,6 +100,7 @@ export function TestBar() {
         <ul className="list-disc pl-5 space-y-1">
           <li>Set database: every possible SET, how often it has come up and whether you&rsquo;ve found it. It&rsquo;s at the top of Stats.</li>
           <li>Archive: each day shows its difficulty in stars, and you can filter by Easy, Medium or Hard.</li>
+          <li>Live table: play SET with a full deck against friends, each on your own phone.</li>
           <li>Cards you&rsquo;ve used in a SET stay marked. Try both styles with the switch below: an outline, or a dot for each SET the card is in. Tap a SET you&rsquo;ve found to see which cards are in it.</li>
           <li>For your first 5 puzzles, a wrong pick says what&rsquo;s wrong with it.</li>
           <li>After you finish, &ldquo;How you found them&rdquo; compares each SET with other players.</li>
@@ -109,7 +110,14 @@ export function TestBar() {
           className="px-3 py-1.5 border border-stone-400 rounded font-semibold">Start over as a new player</button>
       </div>
     </details>
-    <div className="px-3 pb-2 max-w-6xl mx-auto"><UsedMarkToggle /></div>
+    <div className="px-3 pb-2 max-w-6xl mx-auto">
+      {onTable ? <a href="/" className="underline underline-offset-2">Back to the daily puzzle</a> : (
+        <span className="flex items-center justify-between gap-3 flex-wrap">
+          <UsedMarkToggle />
+          <a href="/table" className="font-semibold underline underline-offset-2">Live table: play with friends</a>
+        </span>
+      )}
+    </div>
     </div>
   );
 }
