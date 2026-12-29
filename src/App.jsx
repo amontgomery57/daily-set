@@ -169,6 +169,23 @@ function weeklyTypeForKey(weekKey) {
 // 4-char mask of which attributes are all-different in a set, in the order
 // color,shape,shading,number ('1' = all-differ, '0' = all-same). E.g. three
 // red solid ovals in counts 1/2/3 -> "0001".
+// Why three cards aren't a SET, e.g. "two red, one green": the first feature
+// where exactly two match.
+const NEW_PLAYER_GAMES = 5;  // finished puzzles before the reason stops showing
+function missReason(a, b, c) {
+  for (const k of ['color', 'shape', 'number', 'shading']) {
+    const v = [a[k], b[k], c[k]];
+    if (new Set(v).size !== 2) continue;
+    const odd = v.find((x) => v.filter((y) => y === x).length === 1);
+    const pair = v.find((x) => x !== odd);
+    if (k === 'shape') return `two ${pair}s, one ${odd}`;
+    if (k === 'number') return `two cards with ${pair}, one with ${odd}`;
+    const w = (x) => (x === 'open' ? 'empty' : x);
+    return `two ${w(pair)}, one ${w(odd)}`;
+  }
+  return '';
+}
+
 function setDiffMask(a, b, c) {
   let m = '';
   for (const attr of ['color', 'shape', 'shading', 'number']) {
@@ -360,9 +377,9 @@ function formatMmSs(s) {
   // Times are stored as seconds with hundredths precision (e.g. 123.45 → "2:03.45").
   // Integer values from older saved data still format cleanly (e.g. 123 → "2:03.00").
   const safe = typeof s === 'number' && isFinite(s) ? s : 0;
-  const m = Math.floor(safe / 60);
-  const remaining = safe - m * 60;
-  return `${m}:${remaining.toFixed(2).padStart(5, '0')}`;
+  const cs = Math.round(safe * 100);  // round first, so 239.997 reads 4:00.00, not 3:60.00
+  const m = Math.floor(cs / 6000);
+  return `${m}:${((cs - m * 6000) / 100).toFixed(2).padStart(5, '0')}`;
 }
 
 // Compact variant for dense tables (e.g. the Players standings), where six
@@ -370,9 +387,9 @@ function formatMmSs(s) {
 // 123.45 -> "2:03.4". Averages don't need hundredths to be comparable.
 function formatMmSs1(s) {
   const safe = typeof s === 'number' && isFinite(s) ? s : 0;
-  const m = Math.floor(safe / 60);
-  const remaining = safe - m * 60;
-  return `${m}:${remaining.toFixed(1).padStart(4, '0')}`;
+  const ds = Math.round(safe * 10);  // round first, as above
+  const m = Math.floor(ds / 600);
+  return `${m}:${((ds - m * 600) / 10).toFixed(1).padStart(4, '0')}`;
 }
 
 // Ultra-compact for dense/scrolling tables. Drops the "0:" on sub-minute
@@ -849,6 +866,12 @@ const Storage = {
       const sp = rows && rows.length ? rows[0].splits : null;
       return Array.isArray(sp) && sp.length ? sp : null;
     } catch { return null; }
+  },
+  // Everyone's finds for one puzzle, for the finish-screen breakdown.
+  async loadDaySplits(dateKey) {
+    if (!USE_SUPABASE) return [];
+    return cachedFetch(`dsplits:${dateKey}`, HISTORY_CACHE_TTL_MS, () => sbFetch(
+      `/results?date=eq.${encodeURIComponent(dateKey)}&splits=not.is.null&select=splits`));
   },
   async getMyResult(dateKey, playerName) {
     if (USE_SUPABASE && playerName) {
@@ -1339,10 +1362,12 @@ function CardBody({ card }) {
   );
 }
 
-function GameCard({ card, selected, flashing, onClick, disabled }) {
+function GameCard({ card, selected, flashing, marked, onClick, disabled }) {
   const border = flashing === 'bad' ? 'border-red-500 ring-2 ring-red-300 bg-red-50/40'
                 : flashing === 'dup' ? 'border-amber-500 ring-2 ring-amber-300 bg-amber-50/40'
                 : selected ? 'border-blue-500 ring-2 ring-blue-300 bg-blue-50/50'
+                : marked === 'strong' ? 'border-[#8F7340] bg-white'
+                : marked ? 'border-[#CDB48A] bg-white'
                 : 'border-gray-200 bg-white';
   return (
     <button
@@ -2029,8 +2054,24 @@ function ReadyOverlay({ isPlayingToday, practice, activeDate, onStart, onHowTo }
 function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        userPaused, name, isPlayingToday, practice, activeDate,
                        onToggle, onPause, onResume, onRename, onOpenScoring,
-                       needsStart, onStart, onHowTo }) {
+                       needsStart, onStart, onHowTo, explainMisses }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
+  // Every card already used in a found SET keeps a faint outline. Tapping a row
+  // in "SETs Found" darkens that SET's outline until it's tapped again.
+  const [peekKey, setPeekKey] = useState(null);
+  const fresh = foundSets.length === 0;
+  useEffect(() => { setPeekKey(null); }, [puzzle, fresh]);
+  const used = new Set(foundSets.flatMap((s) => s.indices));
+  const peek = foundSets.find((s) => s.key === peekKey) || null;
+  const dupKey = flash === 'dup' ? [...selected].sort((a, b) => a - b).join('-') : null;
+  // The reason for a wrong pick stays up until the next card is tapped.
+  const [missNote, setMissNote] = useState('');
+  useEffect(() => {
+    if (flash === 'bad') {
+      setMissNote(explainMisses && selected.length === 3 ? missReason(...selected.map((i) => puzzle.cards[i])) : '');
+    } else if (selected.length > 0 || fresh) setMissNote((n) => (selected.length > 0 ? '' : n));
+  }, [flash, selected, puzzle, explainMisses, fresh]);
+  useEffect(() => { setMissNote(''); }, [puzzle]);
   return (
     <>
       {practice && (
@@ -2110,12 +2151,15 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                   return (
                     <GameCard key={i} card={card}
                               selected={isSel} flashing={isFlashing}
+                              marked={peek?.indices.includes(i) ? 'strong' : used.has(i)}
                               onClick={() => onToggle(i)} />
                   );
                 })}
               </div>
               <div className="h-6 text-center text-sm mt-3 font-medium">
-                {flash === 'bad' && <span className="text-red-600">Not a SET</span>}
+                {(flash === 'bad' || (!flash && missNote && selected.length === 0)) && (
+                  <span className="text-red-600">Not a SET{missNote && `: ${missNote}`}</span>
+                )}
                 {flash === 'dup' && <span className="text-amber-600">Already found</span>}
                 {!flash && selected.length > 0 && (
                   <span className="text-stone-500">{selected.length} selected</span>
@@ -2132,14 +2176,26 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
             <span className="text-stone-400 not-italic">({foundSets.length}/{targetSets})</span>
           </div>
           <div className="bg-white rounded-md border border-stone-300 p-2 shadow-sm">
-            <div className="grid grid-cols-3 gap-1.5">
-              {Array.from({ length: targetSets }).flatMap((_, row) =>
-                Array.from({ length: 3 }).map((_, col) => {
-                  const set = foundSets[row];
-                  const card = set ? puzzle.cards[set.indices[col]] : null;
-                  return <MiniCard key={`${row}-${col}`} card={card} />;
-                })
-              )}
+            <div className="space-y-0.5">
+              {Array.from({ length: targetSets }).map((_, row) => {
+                // Hidden while paused, like the board.
+                const set = userPaused ? null : foundSets[row];
+                const cards = [0, 1, 2].map((col) => (
+                  <MiniCard key={col} card={set ? puzzle.cards[set.indices[col]] : null} />
+                ));
+                if (!set) return <div key={row} className="grid grid-cols-3 gap-1.5 p-1">{cards}</div>;
+                const on = set.key === peekKey;
+                return (
+                  <button key={row} type="button" aria-pressed={on}
+                    aria-label={`SET ${row + 1}: show its cards on the board`}
+                    onClick={() => setPeekKey(on ? null : set.key)}
+                    style={{ touchAction: 'manipulation' }}
+                    className={`grid grid-cols-3 gap-1.5 p-1 w-full rounded transition-colors
+                      ${set.key === dupKey ? 'bg-amber-200' : on ? 'ring-1 ring-inset ring-[#8F7340]' : 'hover:bg-stone-100'}`}>
+                    {cards}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </aside>
@@ -2229,6 +2285,122 @@ function PersonalHistoryCard({ myResults, thisTime, thisDateKey }) {
         <span className="text-stone-400"> · </span>
         your <span className="font-semibold">{ordinal(rank)}-best</span> ever
       </p>
+    </div>
+  );
+}
+
+// ===== How you found them (completion screen) =====
+// Each find beside the median player's 1st, 2nd ... 6th find on this puzzle,
+// or beside the player's own usual pace when too few people have finished it.
+// Closed, it is one line; open, tapping a row marks that SET on the board.
+const OWN_PACE_MIN = 5;
+const findSecs = (s) => (s < 99.95 ? s.toFixed(1) : formatCompact(s));
+const medianGaps = (list) => {
+  const gaps = list.filter((sp) => Array.isArray(sp) && sp.length === 6).map(splitsToGaps);
+  return { n: gaps.length, med: [0, 1, 2, 3, 4, 5].map((i) => computeMedian(gaps.map((g) => g[i]))) };
+};
+function SolveBreakdown({ dateKey, name, puzzle, ownSplits }) {
+  const [data, setData] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    setData(null); setOpen(false); setPick(null);
+    (async () => {
+      const mine = ownSplits?.length ? ownSplits : await Storage.getMySplits(dateKey, name);
+      if (!Array.isArray(mine) || mine.length !== puzzle.sets.length) return;
+      const day = await Storage.loadDaySplits(dateKey).catch(() => []);
+      const field = medianGaps((day || []).map((r) => r.splits));
+      let ref = null;
+      if (field.n >= DAY_MEDIAN_MIN_SOLVES) ref = { ...field, kind: 'field' };
+      else {
+        const past = (await Storage.loadPlayerSplits(name)).filter((r) => r.date !== dateKey);
+        const own = medianGaps(past.map((r) => r.splits));
+        if (own.n >= OWN_PACE_MIN) ref = { ...own, kind: 'own' };
+      }
+      if (cancelled) return;
+      const order = {};
+      if (ref?.kind === 'field') {
+        for (const { splits } of day) {
+          if (!Array.isArray(splits) || splits.length !== 6) continue;
+          splits.forEach((x, i) => { (order[[...x.idx].sort((a, b) => a - b).join('-')] ||= [0, 0, 0, 0, 0, 0])[i]++; });
+        }
+      }
+      setData({ mine, gaps: splitsToGaps(mine), ref, order });
+    })();
+    return () => { cancelled = true; };
+  }, [dateKey, name, puzzle, ownSplits]);
+  if (!data) return null;
+  const { mine, gaps, ref, order } = data;
+  const last = gaps.length - 1;
+  const diffs = gaps.map((g, i) => (ref ? g - ref.med[i] : g));
+  const worst = diffs.indexOf(Math.max(...diffs));
+  const nth = (i) => (i === last ? 'last' : ordinal(i + 1));
+  const than = ref?.kind === 'own' ? 'your usual' : 'the median';
+  const ahead = diffs.filter((d) => d < 0).length;
+  const say = (i) => `Your ${nth(i)} SET took ${findSecs(gaps[i])}${gaps[i] < 99.95 ? 's' : ''}` +
+    (ref ? `; ${than} is ${findSecs(ref.med[i])}${ref.med[i] < 99.95 ? 's' : ''}.` : ', your longest.');
+  const line = !ref ? say(worst)
+    : ahead === 6 ? `Faster than ${than} on all 6. ${say(diffs.indexOf(Math.min(...diffs)))}`
+    : ahead === 0 ? say(worst)
+    : `Faster than ${than} on ${ahead} of 6. ${say(worst)}`;
+  const sel = pick ?? worst;
+  const selKey = [...mine[sel].idx].sort((a, b) => a - b).join('-');
+  const ord = order[selKey];
+  const tot = ord ? ord.reduce((a, b) => a + b, 0) : 0;
+  const cols = { display: 'grid', gridTemplateColumns: ref ? '14px 96px 1fr 1fr 1fr' : '14px 96px 1fr', gap: 8, alignItems: 'center' };
+  return (
+    <div className="border-t border-stone-200 pt-3 mb-4">
+      <button type="button" aria-expanded={open} className="w-full text-left flex items-start gap-2"
+        onClick={() => { if (!open) Storage.noteEventDetail('ui_click', 'breakdown_open'); setOpen(!open); }}>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-semibold text-stone-700">How you found them</span>
+          <span className="block text-[13px] text-stone-600 leading-snug mt-0.5">{line}</span>
+        </span>
+        <span className="text-[13px] font-semibold text-red-700 flex-shrink-0">{open ? 'Close' : 'See all 6 ›'}</span>
+      </button>
+      {open && (
+        <div className="mt-3">
+          <div className="grid grid-cols-4 gap-1.5">
+            {puzzle.cards.map((c, i) => (
+              <GameCard key={i} card={c} disabled marked={mine[sel].idx.includes(i)} />
+            ))}
+          </div>
+          <p className="text-[12.5px] text-stone-600 mt-2 mb-2 min-h-[18px]" aria-live="polite">
+            {tot > 0 && <>{Math.round(100 * ord[0] / tot)}% of players found this one first, {Math.round(100 * ord[5] / tot)}% found it last.</>}
+          </p>
+          <div style={cols} className="text-[11px] text-stone-500 text-right px-1.5 pb-1">
+            <span /><span className="text-left">SET</span><span>You</span>
+            {ref && <><span>{ref.kind === 'own' ? 'Your usual' : 'Median'}</span><span>Gap</span></>}
+          </div>
+          {gaps.map((g, i) => (
+            <button key={i} type="button" onClick={() => setPick(i)} aria-pressed={i === sel} style={cols}
+              className={`w-full text-right text-[13px] tabular-nums px-1.5 py-1 border-t border-stone-200
+                ${i === sel ? 'bg-stone-200' : 'hover:bg-stone-50'}`}>
+              <span className="text-stone-500">{i + 1}</span>
+              <span className="grid grid-cols-3 gap-1">
+                {mine[i].idx.map((c) => <MiniCard key={c} card={puzzle.cards[c]} />)}
+              </span>
+              <span className="font-semibold text-stone-900">{findSecs(g)}</span>
+              {ref && (
+                <>
+                  <span className="text-stone-600">{findSecs(ref.med[i])}</span>
+                  <span className={diffs[i] > 0 ? 'text-red-700' : 'text-stone-600'}>
+                    {diffs[i] > 0 ? '+' : '\u2212'}{findSecs(Math.abs(diffs[i]))}
+                  </span>
+                </>
+              )}
+            </button>
+          ))}
+          {ref && (
+            <p className="text-[11px] text-stone-500 border-t border-stone-200 pt-2">
+              {ref.kind === 'own'
+                ? `Your median 1st, 2nd ... 6th find over ${ref.n} other puzzles. Too few people have played this one to compare.`
+                : `Median 1st, 2nd ... 6th find of ${ref.n} players on this puzzle.`}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -2393,6 +2565,11 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
           {!practice && <ShareResultButton dateKey={dateKey} time={result.time} name={name} isToday={isPlayingToday} />}
           {nextSteps}
         </div>
+
+        {/* Not on replays: a second go at a known board isn't comparable. */}
+        {!practice && (
+          <SolveBreakdown dateKey={dateKey} name={name} puzzle={puzzle} ownSplits={result.splits} />
+        )}
 
         {!practice && (
         <div className="border-t border-stone-200 pt-4 mb-4">
@@ -3451,7 +3628,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
         ))}
       </div>
 
-      {me?.standing && me.median != null && (
+      {me?.standing && me.median != null && me.n >= 5 && (
         <div className={card}>
           <div className={ctitle}>Where you stand</div>
           <div className="text-[12.5px] text-stone-700 leading-snug mt-1">
@@ -3466,9 +3643,6 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
           <div className="flex justify-between text-[9.5px] text-stone-400">
             <span>slower</span><span>faster</span>
           </div>
-          {me.n < 5 && (
-            <div className="text-[10.5px] text-stone-400 mt-1.5">Based on your first {me.n} puzzle{me.n === 1 ? '' : 's'}.</div>
-          )}
         </div>
       )}
 
@@ -6864,8 +7038,8 @@ export default function App() {
           // Final time as seconds with 2-decimal precision (e.g. 123.45)
           const finalTime = Math.round(accumulatedMsRef.current / 10) / 100;
           setTime(finalTime);
-          const newResult = { time: finalTime, completedAt: Date.now(), practice: practiceMode };
           const splits = splitsRef.current;
+          const newResult = { time: finalTime, completedAt: Date.now(), practice: practiceMode, splits };
           const misses = missesRef.current;
           if (practiceMode) {
             // Replay: never touches results/ or the leaderboard. We do log it
@@ -7375,6 +7549,7 @@ export default function App() {
           needsStart={needsStart}
           onStart={startPuzzle}
           onHowTo={openHowTo}
+          explainMisses={Object.keys(myResults).length < NEW_PLAYER_GAMES}
         />
       )}
 
