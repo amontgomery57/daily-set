@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useUsedMark } from './usedmark.jsx';
+import { GoogleButton, GOOGLE_MSG, googleReady } from './google.jsx';
 
 // ===== SET game constants =====
 const COLORS = { purple: '#6B2D8C', green: '#1B8B3A', red: '#C9252D' };
@@ -757,6 +758,26 @@ const Storage = {
       const r = await sbRpc('sign_in_password', { p_name: name, p_password: password, p_secret: Storage.ensureSecret() });
       return typeof r === 'string' ? r : 'unavailable';
     } catch { return 'unavailable'; }
+  },
+  // Google sign-in. The server keeps only a scrambled Google account number
+  // next to the player name; signing in registers this device's own secret,
+  // exactly as a password does.
+  // -> {status: 'ok', name} | {status: 'new' | 'invalid' | 'unavailable'}
+  async googleSignIn(credential) {
+    try {
+      const r = await sbRpc('google_sign_in', { p_credential: credential, p_secret: Storage.ensureSecret() });
+      return r?.status ? r : { status: 'unavailable' };
+    } catch { return { status: 'unavailable' }; }
+  },
+  // -> 'ok' | 'in_use' | 'invalid' | 'unauthorized' | 'unavailable'
+  googleLink(name, credential) {
+    return Storage._acct('google_link', { p_name: name, p_credential: credential });
+  },
+  googleUnlink(name) { return Storage._acct('google_unlink', { p_name: name }); },
+  async googleLinked(name) {
+    if (!USE_SUPABASE || !name || !googleReady()) return false;
+    try { return (await sbRpc('google_linked', { p_name: name, p_secret: Storage.ensureSecret() })) === true; }
+    catch { return false; }
   },
   // Accounts (username = player name, plus a password). current: this
   // device's existing name, to rename it (everything moves) while creating.
@@ -1599,7 +1620,9 @@ function GroupIcon({ size = 14 }) {
 //       'signin' (returning player on a new device: username + password, or
 //                 a sync code for names made before accounts existed),
 //       'rename' (existing player changing name; shows their sync code).
-function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecret, joining }) {
+function NameEntry({ initial, initialMode, onSubmit, onCreate, onGoogle, onCancel, mySecret, joining }) {
+  const [gCred, setGCred] = useState(null);   // Google account with no player yet
+  const [gMsg, setGMsg] = useState(null);
   const [mode, setMode] = useState(initialMode || (initial ? 'rename' : 'device'));
   const [input, setInput] = useState(initial || '');
   const [syncCode, setSyncCode] = useState('');
@@ -1618,20 +1641,31 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
   const pwOk = mode === 'create' ? password.length >= 4 : password.length > 0;
   const canSubmit = valid && !busy && (!wantsPw || pwOk) && (!(mode === 'signin' && showSync) || syncCode.trim().length >= 16);
 
-  const switchMode = (m) => { setMode(m); setStatus(null); setPassword(''); setShowSync(false); setSyncCode(''); };
+  // Known Google account: straight in. New one: ask for a name to go with it.
+  const google = async (credential) => {
+    setBusy(true); setGMsg(null); setStatus(null);
+    const res = await onGoogle(credential, null);
+    setBusy(false);
+    if (res === 'ok') return;
+    if (res === 'new') { switchMode('device'); setInput(''); setGCred(credential); }
+    else setGMsg(GOOGLE_MSG[res] || GOOGLE_MSG.unavailable);
+  };
+
+  const switchMode = (m) => { setGCred(null); setGMsg(null); setMode(m); setStatus(null); setPassword(''); setShowSync(false); setSyncCode(''); };
 
   const submit = async () => {
     if (!canSubmit) return;
     setBusy(true);
     setStatus(null);
     let res;
-    if (mode === 'create') res = await onCreate(trimmed, password);
+    if (gCred && !pwPrompt && !showSync) res = await onGoogle(gCred, trimmed);
+    else if (mode === 'create') res = await onCreate(trimmed, password);
     else if (mode === 'signin') res = showSync ? await onSubmit(trimmed, syncCode.trim(), '') : await onSubmit(trimmed, '', password);
     else res = await onSubmit(trimmed, showSync ? syncCode.trim() : '', pwPrompt ? password : '');
     setBusy(false);
     if (res === 'ok') return;
     if (res === 'taken') {
-      if (mode === 'create') setStatus('taken_account');
+      if (mode === 'create' || gCred) setStatus('taken_account');
       else if (mode === 'signin') setStatus('bad_code');
       else { setStatus('taken'); setShowSync(true); }
     } else if (res === 'password' || res === 'wrong_password' || res === 'locked') {
@@ -1640,6 +1674,7 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
     } else if (res === 'no_account') { setStatus('no_account'); setPassword(''); }
     else if (res === 'weak') setStatus('weak');
     else if (res === 'invalid') setStatus('invalid');
+    else if (res === 'in_use') setGMsg(GOOGLE_MSG.in_use);
     else setStatus('unavailable');
   };
 
@@ -1651,7 +1686,8 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
     } catch {}
   };
 
-  const heading = mode === 'create' ? 'Create your account'
+  const heading = gCred ? 'Pick your name'
+    : mode === 'create' ? 'Create your account'
     : mode === 'signin' ? 'Sign in'
     : mode === 'device' ? "What's your name?"
     : 'Change your name';
@@ -1691,6 +1727,24 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecre
         {mode !== 'rename' && (
           <h2 className="text-lg font-bold mb-3" style={{ fontFamily: '"Georgia", serif' }}>{heading}</h2>
         )}
+
+        {gCred && (
+          <p className="-mt-1 mb-3 text-[13px] text-stone-600 leading-snug">
+            This Google account isn&rsquo;t linked to a player yet. Already play here?{' '}
+            <button type="button" onClick={() => switchMode('signin')} className={linkBtn}>Sign in the usual way</button>,
+            then link Google under My account.
+          </p>
+        )}
+        {(mode === 'signin' || mode === 'create') && onGoogle && googleReady() && (
+          <>
+            <GoogleButton onCredential={google} onBlocked={() => setGMsg("Google sign-in couldn't load on this network. Use your password instead.")} />
+            {gMsg && <p role="alert" className="mt-2 text-sm text-red-700">{gMsg}</p>}
+            <div className="flex items-center gap-3 my-4 text-xs text-stone-500">
+              <span className="flex-1 h-px bg-stone-200" />or<span className="flex-1 h-px bg-stone-200" />
+            </div>
+          </>
+        )}
+        {gCred && gMsg && <p role="alert" className="mb-3 text-sm text-red-700">{gMsg}</p>}
 
         <label htmlFor="ne-name" className="block text-sm font-medium text-stone-700 mb-1">
           {mode === 'create' || mode === 'signin' ? 'Username' : 'Your name'}
@@ -6820,7 +6874,7 @@ function PwInput({ id, label, value, onChange, onEnter, autoComplete = 'current-
 // ===== My account =====
 // Opened by tapping your name in the header. Players with a password manage
 // their sign-in here; players without one get the Create account card first.
-function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOpenStats, onOpenGroup,
+function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoogle, puzzles, since, groups, onBack, onOpenStats, onOpenGroup,
                           onOpenJoin, onCreateAccount, onChangeName, onSwitch, onRenamed, onSignedOut,
                           onDeleted }) {
   const [info, setInfo] = useState(null);
@@ -6882,7 +6936,7 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
           <h1 className="text-2xl font-bold truncate" style={{ fontFamily: '"Georgia", serif' }}>{cleanName(name)}</h1>
           <div className="text-[12px] text-stone-500">
             {[sinceLbl && `Playing since ${sinceLbl}`, `${count} puzzle${count === 1 ? '' : 's'}`,
-              hasAccount === false && 'only this device knows you'].filter(Boolean).join(' · ')}
+              hasAccount === false && hasGoogle === false && 'only this device knows you'].filter(Boolean).join(' · ')}
           </div>
         </div>
       </div>
@@ -6893,13 +6947,56 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
 
       <div className={section}>{linkRow('My stats', null, onOpenStats)}</div>
 
-      {hasAccount === false && (
+      {hasAccount === false && hasGoogle === false && (
         <div className="bg-white rounded-lg border-2 border-stone-800 p-3.5 mb-3 flex flex-col gap-2.5">
           <h2 className="text-[15px] font-bold">Create an account</h2>
           <p className="text-[12.5px] text-stone-600 leading-relaxed">
             Add a password so you can sign in on any phone or computer. Your {count} puzzle{count === 1 ? '' : 's'}, stats and groups come with you.
           </p>
           <button onClick={onCreateAccount} className={primary}>Create account</button>
+        </div>
+      )}
+
+      {googleReady() && hasGoogle !== null && (
+        <div className={section}>
+          <h2 className={shead}>GOOGLE</h2>
+          {hasGoogle ? (
+            <>
+              <div className={row}>
+                <span className="flex-1 leading-snug">
+                  <span className="block text-[14px] font-semibold">Linked</span>
+                  <span className="block text-[11.5px] text-stone-500">Use &ldquo;Continue with Google&rdquo; to sign in on any device.</span>
+                </span>
+                <button onClick={() => open('google')} className={smallBtn} aria-expanded={panel === 'google'}>
+                  {panel === 'google' ? 'Cancel' : 'Unlink'}</button>
+              </div>
+              {panel === 'google' && (
+                <div className="px-3.5 py-3 bg-stone-50 flex flex-col gap-2.5">
+                  <p className="text-[12.5px] text-stone-600">
+                    {hasAccount ? "You'll still have your password. " : "You have no password, so your sync code will be the only way to sign in elsewhere. "}
+                    Your puzzles, stats and groups stay.
+                  </p>
+                  {err('google')}
+                  <button className={primary} disabled={busy} onClick={() => run(onUnlinkGoogle, 'Google unlinked.')}>
+                    {busy ? 'Unlinking…' : 'Unlink Google'}</button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="px-3.5 py-3 flex flex-col gap-2.5">
+              <p className="text-[12.5px] text-stone-600 leading-relaxed">
+                Link Google to <strong>{cleanName(name)}</strong> to sign in anywhere without a password. We don&rsquo;t keep your email or real name.
+              </p>
+              <GoogleButton
+                onCredential={async (c) => {
+                  const r = await onLinkGoogle(c);
+                  setMsg(r === 'ok' ? { panel: null, text: `Google is linked to ${cleanName(name)}.`, ok: true }
+                    : { panel: 'glink', text: GOOGLE_MSG[r] || GOOGLE_MSG.unavailable });
+                }}
+                onBlocked={() => setMsg({ panel: 'glink', text: "Google sign-in couldn't load on this network." })} />
+              {err('glink')}
+            </div>
+          )}
         </div>
       )}
 
@@ -6982,7 +7079,7 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
         {linkRow('Sign in to a different account', 'Someone else on this device, or you under another name', onSwitch)}
         <div className="px-3.5 py-3 flex flex-col gap-1.5">
           <span className="text-[11.5px] text-stone-500 leading-snug">
-            {hasAccount
+            {hasAccount || hasGoogle
               ? 'Backup sync code. Also opens this account on another device.'
               : `Sync code for ${cleanName(name)}. Without an account, it's the only way back in on another device.`}
           </span>
@@ -6998,13 +7095,13 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
       </div>
 
       <div className="flex flex-col items-start gap-1 px-1 mt-1">
-        {hasAccount && (
+        {(hasAccount || hasGoogle) && (
           <>
             <button onClick={() => open('signout')} className="py-2 text-[13px] font-semibold text-stone-700 hover:text-stone-900">
               Sign out of this device</button>
             {panel === 'signout' && (
               <div className="w-full mb-2 p-3 rounded-lg bg-white shadow-sm flex flex-col gap-2.5">
-                <p className="text-[12.5px] text-stone-600">You'll need your password to sign back in here. Good to do on a shared computer.</p>
+                <p className="text-[12.5px] text-stone-600">You'll need {hasGoogle ? (hasAccount ? 'Google or your password' : 'your Google account') : 'your password'} to sign back in here. Good to do on a shared computer.</p>
                 {err('signout')}
                 <button className={primary} disabled={busy}
                   onClick={() => run(() => Storage.signOutDevice(name), '', () => { Storage.signOutLocal(); onSignedOut(); })}>
@@ -7047,7 +7144,8 @@ function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOp
   );
 }
 
-function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
+function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLinkGoogle }) {
+  const [viaGoogle, setViaGoogle] = useState(false);
   const [username, setUsername] = useState(name);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -7102,8 +7200,9 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
         {done ? (
           <>
             <p className="text-sm text-stone-700 leading-relaxed">
-              On any other phone or computer, choose <strong>Sign in</strong> and enter
-              username <strong>{cleanName(done)}</strong> and your password. Everything you've played comes with you.
+              On any other phone or computer, choose <strong>Sign in</strong> and{' '}
+              {viaGoogle ? <>press <strong>Continue with Google</strong></>
+                : <>enter username <strong>{cleanName(done)}</strong> and your password</>}. Everything you've played comes with you.
             </p>
             <button onClick={onClose}
               className="h-11 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold">
@@ -7113,8 +7212,26 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
         ) : (
           <>
             <p className="text-sm text-stone-600 leading-relaxed">
-              Add a password so you can sign in on any device. {what.charAt(0).toUpperCase() + what.slice(1)} stay with your account.
+              {googleReady() ? 'Sign in on any device with Google or a password.' : 'Add a password so you can sign in on any device.'} {what.charAt(0).toUpperCase() + what.slice(1)} stay with your account.
             </p>
+            {googleReady() && (
+              <>
+                <GoogleButton
+                  onCredential={async (c) => {
+                    setStatus(null);
+                    const r = await onLinkGoogle(c);
+                    if (r === 'ok') { setViaGoogle(true); setDone(name); }
+                    else setStatus(`google_${r}`);
+                  }}
+                  onBlocked={() => setStatus('google_unavailable')} />
+                {String(status).startsWith('google_') && (
+                  <p role="alert" className="text-sm text-red-700">{GOOGLE_MSG[status.slice(7)] || GOOGLE_MSG.unavailable}</p>
+                )}
+                <div className="flex items-center gap-3 text-xs text-stone-500">
+                  <span className="flex-1 h-px bg-stone-200" />or use a password<span className="flex-1 h-px bg-stone-200" />
+                </div>
+              </>
+            )}
             <div className="flex flex-col gap-1">
               <label htmlFor="acct-user" className="text-sm font-medium text-stone-700">Username</label>
               <input id="acct-user" type="text" value={username} maxLength={20} autoComplete="username"
@@ -7130,7 +7247,7 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
             <div className="flex flex-col gap-1">
               <label htmlFor="acct-pw" className="text-sm font-medium text-stone-700">Password</label>
               <div className="relative">
-                <input id="acct-pw" type={showPw ? 'text' : 'password'} value={password} maxLength={64} autoFocus
+                <input id="acct-pw" type={showPw ? 'text' : 'password'} value={password} maxLength={64} autoFocus={!googleReady()}
                   autoComplete="new-password"
                   onChange={(e) => { setPassword(e.target.value); if (status === 'weak') setStatus(null); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
@@ -7231,11 +7348,14 @@ export default function App() {
   const [sheet, setSheet] = useState(null);               // {mode, code}
   // Does the current name have an account (password)? null = unknown yet.
   const [hasAccount, setHasAccount] = useState(null);
+  const [hasGoogle, setHasGoogle] = useState(null);     // same, for a linked Google account
   const [accountSheet, setAccountSheet] = useState(false);
   useEffect(() => {
     setHasAccount(null);
+    setHasGoogle(null);
     if (!name || !USE_SUPABASE) return;
     let cancelled = false;
+    Storage.googleLinked(name).then((v) => { if (!cancelled) setHasGoogle(v); });
     Storage.nameHasPassword(name).then((v) => { if (!cancelled) setHasAccount(v); });
     return () => { cancelled = true; };
   }, [name]);
@@ -7704,6 +7824,32 @@ export default function App() {
     return r;  // 'weak' | 'invalid' | 'unavailable'
   };
 
+  // Google sign-in. newName: the name picked for a Google account that has no
+  // player yet; it is claimed first, then linked.
+  const handleGoogle = async (credential, newName) => {
+    if (!newName) {
+      const r = await Storage.googleSignIn(credential);
+      if (r.status !== 'ok') return r.status;
+      await finishSignIn(r.name, 'ok');
+      setHasGoogle(true);
+      return 'ok';
+    }
+    const c = await Storage.claimName(newName, Storage.ensureSecret());
+    if (c !== 'claimed' && c !== 'ok') return c;
+    const l = await Storage.googleLink(newName, credential);
+    if (l !== 'ok') return l;
+    await finishSignIn(newName, 'ok');
+    setHasGoogle(true);
+    return 'ok';
+  };
+  // Existing player: add Google to the name in use. History doesn't move.
+  const linkGoogle = async (credential) => {
+    const n = (await ensureClaimed()) || name;
+    const r = await Storage.googleLink(n, credential);
+    if (r === 'ok') setHasGoogle(true);
+    return r;
+  };
+
   const finishSignIn = async (typed, res) => {
     // Names match in any casing at sign-in, but results are stored under the
     // registered spelling. Signing in as "eliza" must become "Eliza", or the
@@ -7876,6 +8022,7 @@ export default function App() {
         <PreviewModeBanner />
         <NameEntry onSubmit={handleNameSubmit}
                    onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
+                   onGoogle={USE_SUPABASE ? handleGoogle : undefined}
                    joining={pendingJoinRef.current ? joinPreview : null} />
       </>
     );
@@ -7889,6 +8036,7 @@ export default function App() {
         <NameEntry initialMode="signin"
                    onSubmit={handleNameSubmit}
                    onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
+                   onGoogle={USE_SUPABASE ? handleGoogle : undefined}
                    onCancel={() => { setView(switchFrom); setSwitchFrom('account'); }} />
       </>
     );
@@ -7919,7 +8067,7 @@ export default function App() {
       <PreviewModeBanner />
       <Header dateKey={headerDate} name={name}
               onRename={() => { Storage.noteEventDetail('ui_click', 'header_account'); openAccount(); }}
-              onCreateAccount={hasAccount === false ? () => {
+              onCreateAccount={hasAccount === false && hasGoogle === false ? () => {
                 Storage.noteEventDetail('ui_click', 'header_create_account');
                 if (view === 'game' && !currentResult) setUserPaused(true);
                 ensureClaimed();
@@ -7990,6 +8138,7 @@ export default function App() {
           puzzles={Object.keys(myResults || {}).length}
           groupsCount={groups.length}
           onClose={() => setAccountSheet(false)}
+          onLinkGoogle={linkGoogle}
           onDone={async (finalName, renamed) => {
             if (renamed) {
               await Storage.setName(finalName);
@@ -8021,6 +8170,13 @@ export default function App() {
         <AccountContent
           name={name}
           hasAccount={hasAccount}
+          hasGoogle={hasGoogle}
+          onLinkGoogle={linkGoogle}
+          onUnlinkGoogle={async () => {
+            const r = await Storage.googleUnlink(name);
+            if (r === 'ok') setHasGoogle(false);
+            return r;
+          }}
           puzzles={Object.keys(myResults || {}).length}
           since={Object.keys(myResults || {}).sort()[0] || null}
           groups={groups}
@@ -8109,7 +8265,7 @@ export default function App() {
           scope={scope}
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => { handleTabChange('leaderboard'); setBoardDay(activeDate); window.scrollTo(0, 0); }}
-          onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
+          onCreateAccount={hasAccount === false && hasGoogle === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
         />
       )}
 
