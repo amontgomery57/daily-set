@@ -63,6 +63,7 @@ function Seat({ p, me, lead, justFound, onRemove }) {
                         ${justFound ? 'bg-stone-800 text-white' : 'text-stone-700'}`}>
         {me ? 'You' : label}
       </span>
+      {p.tag && <span className="text-[10.5px] text-stone-500 leading-tight">{p.tag}</span>}
       {(p.bot || p.away || p.gone) && (
         <span className="text-[10.5px] text-stone-500 leading-tight">{p.gone ? 'left' : p.away ? 'away' : 'computer'}</span>
       )}
@@ -73,7 +74,7 @@ function Seat({ p, me, lead, justFound, onRemove }) {
   );
 }
 
-function Frame({ onLeave, children }) {
+function Frame({ title = 'Live table', onLeave, children }) {
   return (
     <div className="min-h-screen bg-stone-50 text-stone-800 flex flex-col">
       <SharedSvgDefs />
@@ -82,7 +83,7 @@ function Frame({ onLeave, children }) {
           <h1 className="text-base sm:text-lg font-semibold leading-tight" style={serif}>
             The Daily <span className="italic">SET</span> Puzzle
           </h1>
-          <p className="text-[12px] text-red-100">Live table</p>
+          <p className="text-[12px] text-red-100 truncate px-16">{title}</p>
           {onLeave && (
             <button type="button" onClick={onLeave}
               className="absolute right-3 top-1/2 -translate-y-1/2 h-9 px-3 text-[13px] font-semibold border border-white/60 rounded-md">
@@ -144,7 +145,7 @@ function OpenTablesList({ lobby, busy, onJoin }) {
 }
 
 function Door({ initialCode, onEnter }) {
-  const [name, setName] = useState(() => store.get('daily-set:player-name') || makeAutoName());
+  const [name, setName] = useState(() => store.get('daily-set:table-name') || store.get('daily-set:player-name') || makeAutoName());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async (table) => {
@@ -155,7 +156,7 @@ function Door({ initialCode, onEnter }) {
     for (let i = 0; i < 30 && !room.online; i++) await new Promise((r) => setTimeout(r, 200));
     const status = !room.online ? 'offline' : !table ? room.start(name)
       : (await room.find()) ? await room.join(name) : 'not_found';
-    if (status === 'ok') { onEnter(room); return; }
+    if (status === 'ok') { store.set('daily-set:table-name', name.trim()); onEnter(room); return; }
     room.close();
     setError(ERRORS[status] || OFFLINE);
     setBusy(false);
@@ -179,25 +180,27 @@ function Door({ initialCode, onEnter }) {
         <button type="button" disabled={busy} className={`${initialCode ? plain : primary} w-full mt-4`} onClick={() => go(null)}>
           {busy ? 'One moment…' : 'Start a table'}
         </button>
+        <p className="text-[15px] text-stone-600 mt-8 pt-4 border-t border-stone-300 leading-snug">
+          Nobody around? <a href="/race" className="font-semibold text-red-700">Play a deck alone</a> and save it as a ghost for others to race.
+        </p>
       </main>
     </Frame>
   );
 }
 
-function Invite({ code }) {
+function ShareButton({ label, url, title, text, main }) {
   const [msg, setMsg] = useState('');
-  const url = `${window.location.origin}/t/${code}`;
   const share = async () => {
     if (navigator.share && /Mobi|Android/i.test(navigator.userAgent)) {
-      try { await navigator.share({ title: 'SET live table', text: 'Come play SET', url }); return; }
+      try { await navigator.share({ title, text, url }); return; }
       catch (e) { if (e?.name === 'AbortError') return; }
     }
     try { await navigator.clipboard.writeText(url); setMsg('Link copied'); } catch { setMsg(url); }
   };
   return (
     <>
-      <button type="button" onClick={share} className={plain}>Invite people</button>
-      <span className="text-[13px] text-stone-600 basis-full break-all" aria-live="polite">{msg}</span>
+      <button type="button" onClick={share} className={main ? primary : plain}>{label}</button>
+      <span className="text-[13px] text-stone-600 basis-full break-all empty:hidden" aria-live="polite">{msg}</span>
     </>
   );
 }
@@ -295,7 +298,7 @@ function Table({ room, onLeft }) {
                 <h2 className="text-xl font-bold break-words" style={serif}>{amHost ? 'Your table is open' : `${hostName}\u2019s table`}</h2>
                 <p className="text-[14px] text-stone-600 mt-1 mb-4 leading-snug">Anyone can join from the list of open tables, now or after the deal.</p>
                 <div className="flex flex-wrap justify-center gap-2">
-                  <Invite code={code} />
+                  <ShareButton label="Invite people" url={`${window.location.origin}/t/${code}`} title="SET live table" text="Come play SET" />
                   {amHost && <button type="button" className={plain} onClick={() => act('bot')}>Add a computer player</button>}
                 </div>
                 {amHost
@@ -403,3 +406,6 @@ export default function LiveTable({ initialCode }) {
   if (room) return <Table key={code} room={room} onLeft={left} />;
   return <Door key={code || ''} initialCode={code} onEnter={enter} />;
 }
+
+// Shared with race.jsx.
+export { DECK, Frame, Seat, ShareButton, mono, plain, primary, serif };

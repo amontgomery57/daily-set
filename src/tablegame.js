@@ -66,10 +66,13 @@ function settle(g) {
   return extra;
 }
 
-export function deal(g) {
-  if (g.status === 'playing') return;
+function shuffled() {
   const d = Array.from({ length: 81 }, (_, i) => i);
   for (let i = 80; i > 0; i--) { const j = rand(i + 1); [d[i], d[j]] = [d[j], d[i]]; }
+  return d;
+}
+export function deal(g, d = shuffled()) {
+  if (g.status === 'playing') return;
   g.players = g.players.filter((p) => !p.gone);
   for (const p of g.players) { p.sets = 0; p.wrong = 0; p.wait = 0; }
   g.board = d.slice(0, 12); g.deck = d.slice(12);
