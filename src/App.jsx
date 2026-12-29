@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useUsedMark } from './usedmark.jsx';
 
 // ===== SET game constants =====
 const COLORS = { purple: '#6B2D8C', green: '#1B8B3A', red: '#C9252D' };
@@ -1362,7 +1363,7 @@ function CardBody({ card }) {
   );
 }
 
-function GameCard({ card, selected, flashing, marked, onClick, disabled }) {
+function GameCard({ card, selected, flashing, marked, dots = 0, onClick, disabled }) {
   const border = flashing === 'bad' ? 'border-red-500 ring-2 ring-red-300 bg-red-50/40'
                 : flashing === 'dup' ? 'border-amber-500 ring-2 ring-amber-300 bg-amber-50/40'
                 : selected ? 'border-blue-500 ring-2 ring-blue-300 bg-blue-50/50'
@@ -1379,6 +1380,13 @@ function GameCard({ card, selected, flashing, marked, onClick, disabled }) {
         ${disabled ? '' : 'hover:border-gray-400 hover:shadow active:scale-[0.98]'}`}
     >
       <CardBody card={card} />
+      {dots > 0 && (
+        <span aria-hidden="true" className="absolute inset-x-0 bottom-[3px] flex justify-center gap-[3px] pointer-events-none">
+          {Array.from({ length: dots }, (_, i) => (
+            <span key={i} className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-[#B0925C]" />
+          ))}
+        </span>
+      )}
     </button>
   );
 }
@@ -2056,12 +2064,14 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        onToggle, onPause, onResume, onRename, onOpenScoring,
                        needsStart, onStart, onHowTo, explainMisses }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
-  // Every card already used in a found SET keeps a faint outline. Tapping a row
+  // Every card already used in a found SET keeps a faint outline, or a dot for
+  // each SET it's in (see usedmark.jsx). Tapping a row
   // in "SETs Found" darkens that SET's outline until it's tapped again.
   const [peekKey, setPeekKey] = useState(null);
   const fresh = foundSets.length === 0;
   useEffect(() => { setPeekKey(null); }, [puzzle, fresh]);
-  const used = new Set(foundSets.flatMap((s) => s.indices));
+  const usedMark = useUsedMark();
+  const uses = (i) => foundSets.filter((s) => s.indices.includes(i)).length;
   const peek = foundSets.find((s) => s.key === peekKey) || null;
   const dupKey = flash === 'dup' ? [...selected].sort((a, b) => a - b).join('-') : null;
   // The reason for a wrong pick stays up until the next card is tapped.
@@ -2151,7 +2161,8 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                   return (
                     <GameCard key={i} card={card}
                               selected={isSel} flashing={isFlashing}
-                              marked={peek?.indices.includes(i) ? 'strong' : used.has(i)}
+                              marked={peek?.indices.includes(i) ? 'strong' : usedMark === 'outline' && uses(i) > 0}
+                              dots={usedMark === 'dots' ? uses(i) : 0}
                               onClick={() => onToggle(i)} />
                   );
                 })}

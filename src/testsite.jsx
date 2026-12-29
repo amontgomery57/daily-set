@@ -4,6 +4,8 @@
 // real. Nothing a tester does is written there: anything not on the READS list
 // is answered here, and results stay in this browser's storage. The one
 // exception is Send feedback, which reaches the normal inbox marked "[test site]".
+import { UsedMarkToggle } from './usedmark.jsx'
+
 const LIVE = 'https://ncujnlnlgzfxurlyfnzk.supabase.co';
 const READS = new Set(['day_medians', 'field_pace_cached', 'group_days', 'group_leaderboard',
   'group_lookup', 'lb_days', 'leaderboard', 'my_stats', 'player_days', 'stats_page']);
@@ -88,14 +90,15 @@ export function TestBar() {
     window.location.replace('/');
   };
   return (
-    <details className="bg-stone-800 text-white text-[13px] leading-snug">
+    <div className="bg-stone-800 text-white text-[13px] leading-snug">
+    <details>
       <summary className="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer list-none max-w-6xl mx-auto">
         <span>Test site. Nothing here counts on dailyset.net.</span>
         <span className="underline underline-offset-2 flex-shrink-0">What&rsquo;s new</span>
       </summary>
       <div className="px-3 pb-3 max-w-6xl mx-auto space-y-2">
         <ul className="list-disc pl-5 space-y-1">
-          <li>Cards you&rsquo;ve used in a SET keep a faint outline. Tap a SET you&rsquo;ve found to see which cards are in it.</li>
+          <li>Cards you&rsquo;ve used in a SET stay marked. Try both styles with the switch below: an outline, or a dot for each SET the card is in. Tap a SET you&rsquo;ve found to see which cards are in it.</li>
           <li>For your first 5 puzzles, a wrong pick says what&rsquo;s wrong with it.</li>
           <li>After you finish, &ldquo;How you found them&rdquo; compares each SET with other players.</li>
         </ul>
@@ -104,5 +107,7 @@ export function TestBar() {
           className="px-3 py-1.5 border border-stone-400 rounded font-semibold">Start over as a new player</button>
       </div>
     </details>
+    <div className="px-3 pb-2 max-w-6xl mx-auto"><UsedMarkToggle /></div>
+    </div>
   );
 }
