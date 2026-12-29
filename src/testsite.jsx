@@ -4,7 +4,9 @@
 // real. Nothing a tester does is written there: anything not on the READS list
 // is answered here, and results stay in this browser's storage. The one
 // exception is Send feedback, which reaches the normal inbox marked "[test site]".
+import { useState } from 'react'
 import { UsedMarkToggle } from './usedmark.jsx'
+import { CLIENT_ID, googleTest } from './google.jsx'
 
 const LIVE = 'https://ncujnlnlgzfxurlyfnzk.supabase.co';
 const READS = new Set(['day_medians', 'field_pace_cached', 'group_days', 'group_leaderboard',
@@ -38,12 +40,91 @@ async function spelling(name) {
 }
 let keys = {};
 
+// --- Google sign-in, kept in this browser only ---------------------------
+// Links live in LINKS as {scrambled Google number: player name}. They survive
+// "Start over", which stands in for picking up a different device; that
+// player's test results are set aside too and come back on sign-in.
+// This only reads Google's credential. The live version must check its
+// signature on the server.
+const LINKS = 'daily-set-test:google', SAVED = 'daily-set-test:saved';
+const getJ = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
+const putJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+async function googleId(credential) {
+  let sub = null;
+  if (!CLIENT_ID) sub = /^standin:\d$/.test(credential) ? credential : null;
+  else {
+    try {
+      const p = JSON.parse(atob(credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      if (p.aud === CLIENT_ID && p.exp * 1000 > Date.now()) sub = p.sub;
+    } catch { /* not a credential */ }
+  }
+  if (!sub) return null;
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`daily-set:${sub}`));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+async function googleCall(fn, b) {
+  const links = getJ(LINKS);
+  if (fn === 'google_linked') return Object.values(links).some((n) => same(n, b.p_name));
+  if (fn === 'google_unlink') {
+    putJ(LINKS, Object.fromEntries(Object.entries(links).filter(([, n]) => !same(n, b.p_name))));
+    return 'ok';
+  }
+  const id = await googleId(b.p_credential);
+  if (fn === 'google_link') {
+    if (!id) return 'invalid';
+    if (links[id] && !same(links[id], b.p_name)) return 'in_use';
+    putJ(LINKS, { ...links, [id]: b.p_name });
+    return 'ok';
+  }
+  if (!id) return { status: 'invalid' };
+  if (!links[id]) return { status: 'new' };
+  for (const [k, v] of Object.entries(getJ(SAVED)[links[id].toLowerCase()] || {})) {
+    if (!localStorage.getItem(k)) localStorage.setItem(k, v);
+  }
+  return { status: 'ok', name: links[id] };
+}
+function startOver() {
+  try {
+    const links = getJ(LINKS), saved = getJ(SAVED);
+    for (const n of Object.values(links)) {
+      const pre = `daily-set:mine2:${encodeURIComponent(n.toLowerCase())}:`;
+      const mine = Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith(pre)));
+      saved[n.toLowerCase()] = { ...saved[n.toLowerCase()], ...mine };
+    }
+    localStorage.clear();
+    putJ(LINKS, links); putJ(SAVED, saved);
+  } catch { /* ignore */ }
+  window.location.replace('/');
+}
+
+// Until there is a Google client ID: two pretend accounts, plainly labelled.
+function StandIn({ onCredential }) {
+  const [open, setOpen] = useState(false);
+  const btn = 'w-full h-11 px-3 rounded-md border border-stone-300 bg-white text-stone-800 text-[14px] font-semibold hover:bg-stone-50';
+  if (!open) return <button type="button" onClick={() => setOpen(true)} className={btn}>Continue with Google</button>;
+  return (
+    <div className="p-3 rounded-md border border-dashed border-stone-400 bg-stone-50 flex flex-col gap-2">
+      <p className="text-[12.5px] text-stone-600 leading-snug">
+        Not connected to Google yet. Pick a pretend Google account:
+      </p>
+      {[1, 2].map((n) => (
+        <button key={n} type="button" className={btn}
+          onClick={() => { setOpen(false); onCredential(`standin:${n}`); }}>Pretend account {n}</button>
+      ))}
+    </div>
+  );
+}
+googleTest.StandIn = StandIn;
+
 async function answer(fn, b, opts) {
+  if (fn.startsWith('google_')) return googleCall(fn, b);
   switch (fn) {
     case 'claim_name': return 'ok';          // any name works here, no password
     case 'name_has_password': return false;
     case 'sign_in_password': return 'ok';    // the password is not sent anywhere
     case 'create_account': return 'created';
+    case 'sign_out_device': return 'ok';
     case 'account_info': return { ok: true, name: await spelling(b.p_name), hasPassword: false, devices: 1, joined: null, puzzles: null };
     case 'my_groups': return [];
     case 'submit_result': case 'submit_survivor': return 'ok';
@@ -85,10 +166,6 @@ window.fetch = async (input, opts = {}) => {
 };
 
 export function TestBar({ onTable }) {
-  const startOver = () => {
-    try { localStorage.clear(); } catch { /* ignore */ }
-    window.location.replace('/');
-  };
   return (
     <div className="bg-stone-800 text-white text-[13px] leading-snug">
     <details>
@@ -98,6 +175,7 @@ export function TestBar({ onTable }) {
       </summary>
       <div className="px-3 pb-3 max-w-6xl mx-auto space-y-2">
         <ul className="list-disc pl-5 space-y-1">
+          <li>Google sign-in{CLIENT_ID ? '' : ' (pretend accounts for now)'}: tap your name at the top right and link Google. Then press &ldquo;Start over&rdquo; below to act like a new device, and sign in with Google to get your player back.</li>
           <li>Set database: every possible SET, how often it has come up and whether you&rsquo;ve found it. It&rsquo;s at the top of Stats.</li>
           <li>Archive: each day shows its difficulty in stars, and you can filter by Easy, Medium or Hard.</li>
           <li>Live table: play SET with a full deck. See who&rsquo;s playing and join any open table.</li>
