@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { store } from './tableroom.js'
-import { computerRun, decodeRun, encodeRun, runTime } from './race.js'
+import { computerRun, encodeRun, runTime } from './race.js'
 import { Frame, plain, primary, mono, serif } from './table.jsx'
+import { GhostList, useGhosts } from './ghosts.jsx'
 import { RandomBoards, TodayBoard } from './timed.jsx'
 import { UsedMarkToggle } from './usedmark.jsx'
 import { CLIENT_ID } from './google.jsx'
@@ -21,24 +21,23 @@ function Part({ title, text, children }) {
 }
 
 function Ghosts() {
+  const ghosts = useGhosts();
   const [rows] = useState(() => {
-    let saved = [];
-    try { saved = JSON.parse(store.get('daily-set:races')) || []; } catch { /* none */ }
-    const mine = saved.slice(0, 3).map((r) => ({ code: r.code, run: decodeRun(r.code), mine: true })).filter((r) => r.run);
-    const computers = [['Easy bot', 25], ['Medium bot', 15], ['Hard bot', 8]].map(([name, pace]) => {
+    return [['Easy bot', 25], ['Medium bot', 15], ['Hard bot', 8]].map(([name, pace]) => {
       const run = computerRun(name, pace);
       return { code: encodeRun(run), run };
     });
-    return [...mine, ...computers];
   });
   return (
     <>
+      <GhostList ghosts={ghosts} start={5} onRace={(code) => go(`/race#${code}`)} />
+      <h3 className="text-[15px] font-semibold mt-5 mb-1.5">Computer ghosts</h3>
       <ul className="border-y border-stone-300 mb-3">
-        {rows.map(({ code, run, mine }) => (
+        {rows.map(({ code, run }) => (
           <li key={code} className="border-t border-stone-300 first:border-t-0 py-2 flex items-center gap-3">
-            <span className="flex-1 min-w-0 truncate text-[15px] font-semibold">{mine ? 'Your saved game' : run.name}</span>
+            <span className="flex-1 min-w-0 truncate text-[15px] font-semibold">{run.name}</span>
             <span className="text-[15px] font-bold tabular-nums" style={mono}>{clock(runTime(run))}</span>
-            <button type="button" className={plain} aria-label={`Race ${mine ? 'your saved game' : run.name}`} onClick={() => go(`/race#${code}`)}>Race</button>
+            <button type="button" className={plain} aria-label={`Race ${run.name}`} onClick={() => go(`/race#${code}`)}>Race</button>
           </li>
         ))}
       </ul>

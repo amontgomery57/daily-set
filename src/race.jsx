@@ -3,6 +3,7 @@ import { GameCard, MiniCard, cleanName, makeAutoName, missReason, nameIsBlocked 
 import { third } from './tablegame.js'
 import { store } from './tableroom.js'
 import { decodeRun, encodeRun, newSeed, replay, runTime } from './race.js'
+import { GhostList, listGhost, useGhosts } from './ghosts.jsx'
 import { DECK, Frame, Seat, ShareButton, mono, plain, primary, serif } from './table.jsx'
 
 // ===== Play alone, and race a saved game =====
@@ -23,6 +24,7 @@ const sets = (n) => `${n} ${n === 1 ? 'SET' : 'SETs'}`;
 function Door({ ghost, broken, onStart }) {
   const [name, setName] = useState(() => store.get('daily-set:table-name') || store.get('daily-set:player-name') || makeAutoName());
   const [error, setError] = useState('');
+  const ghosts = useGhosts();
   const [saved] = useState(() => readJson(SAVED, []).map((r) => ({ ...r, run: decodeRun(r.code) })).filter((r) => r.run));
   const start = () => {
     const n = name.trim();
@@ -38,7 +40,7 @@ function Door({ ghost, broken, onStart }) {
         <p className="text-[15px] text-stone-600 mt-1 mb-5 leading-snug">
           {ghost
             ? `You get the same deck in the same order. ${who} cleared it in ${clock(runTime(ghost))} with ${sets(ghost.finds.length)}. Finish faster to win.`
-            : 'Clear the deck as fast as you can. Your game is saved as a ghost, so other people can race it whenever they like.'}
+            : 'Clear the deck as fast as you can. Your game is saved as a ghost, so other people can race it whenever they like. Or race one of theirs below.'}
         </p>
         {broken && <p className="text-[14px] text-red-700 mb-4">That race link is incomplete, so the saved game can&rsquo;t be opened. Ask for it again, or play a new deck.</p>}
         <label htmlFor="rname" className="block text-[13px] font-semibold mb-1">Your name</label>
@@ -46,6 +48,12 @@ function Door({ ghost, broken, onStart }) {
           autoComplete="off" onChange={(e) => { setName(e.target.value); setError(''); }} />
         <p className="text-[14px] text-red-700 mt-2 min-h-[20px]" aria-live="polite">{error}</p>
         <button type="button" className={`${primary} w-full`} onClick={start}>{ghost ? 'Start the race' : 'Start'}</button>
+        {!ghost && (
+          <>
+            <h3 className="text-lg font-bold mt-8 mb-1" style={serif}>Race someone</h3>
+            <GhostList ghosts={ghosts} onRace={(code) => { if (name.trim() && !nameIsBlocked(name)) store.set('daily-set:table-name', name.trim()); window.location.hash = code; window.scrollTo(0, 0); }} />
+          </>
+        )}
         {!ghost && saved.length > 0 && (
           <>
             <h3 className="text-lg font-bold mt-8 mb-2" style={serif}>Your saved games</h3>
@@ -58,6 +66,9 @@ function Door({ ghost, broken, onStart }) {
                       {sets(run.finds.length)}, {new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                     </span>
                   </span>
+                  {Array.isArray(ghosts.rows) && !ghosts.rows.some((g) => g.code === code) && (
+                    <button type="button" className={plain} onClick={() => listGhost(code, runTime(run)).catch(() => {}).then(ghosts.load)}>Add to the list</button>
+                  )}
                   <ShareButton label="Share" url={raceUrl(code)} title="Race my SET game" text={shareText(run)} />
                 </li>
               ))}
@@ -71,7 +82,7 @@ function Door({ ghost, broken, onStart }) {
 }
 const shareText = (run) => `I cleared a full SET deck in ${clock(runTime(run))}. Race my ghost:`;
 
-function Race({ name, ghost, ghostCode, resume, onQuit, onNew }) {
+function Race({ name, ghost, ghostCode, resume, onQuit, onNew, onList }) {
   const [seed] = useState(() => resume?.seed ?? ghost?.seed ?? newSeed());
   const [finds, setFinds] = useState(resume?.finds || []);
   const [misses, setMisses] = useState(resume?.wrong || 0);
@@ -107,13 +118,16 @@ function Race({ name, ghost, ghostCode, resume, onQuit, onNew }) {
   }, [done, seed, finds, misses, second, name, ghostCode]);
 
   const mine = useMemo(() => ({ seed, name, wrong: misses, finds }), [seed, name, misses, finds]);
+  const [listed, setListed] = useState('');
   const myCode = useMemo(() => (done ? encodeRun(mine) : null), [done, mine]);
   useEffect(() => {
     if (!myCode) return;
     store.set(NOW, 'null');
     const old = readJson(SAVED, []);
     if (!old.some((r) => r.code === myCode)) store.set(SAVED, JSON.stringify([{ code: myCode, at: Date.now() }, ...old].slice(0, 20)));
-  }, [myCode]);
+    // Put it on the open list, and count the race against the ghost's record.
+    listGhost(myCode, runTime(mine), ghostCode).then((r) => setListed(r === 'ok' ? 'yes' : 'no')).catch(() => setListed('no'));
+  }, [myCode, mine, ghostCode]);
 
   const tap = (c) => {
     if (!running || wrong) return;
@@ -195,10 +209,15 @@ function Race({ name, ghost, ghostCode, resume, onQuit, onNew }) {
                   ))}
                 </tbody>
               </table>
-              <p className="text-[14px] text-stone-700 mt-4 mb-2">Your game is saved. Send it to anyone and they can race it.</p>
+              <p className="text-[14px] text-stone-700 mt-4 mb-2">
+                {listed === 'yes' ? 'Your game is on the open list, so anyone can race it.'
+                  : listed === 'no' ? 'Your game is saved here, but it couldn\u2019t be added to the open list. You can add it later from the race page.'
+                  : 'Saving your game…'}
+              </p>
               <div className="flex flex-wrap justify-center gap-2">
                 <ShareButton main label="Share your ghost" url={raceUrl(myCode)} title="Race my SET game" text={shareText(mine)} />
                 <button type="button" className={plain} onClick={onNew}>New deck</button>
+                <button type="button" className={plain} onClick={onList}>Race someone</button>
               </div>
             </div>
           ) : paused ? (
@@ -263,6 +282,7 @@ export default function RacePage() {
   if (!play) return <Door key={code} ghost={ghost} broken={!!code && !ghost} onStart={(name) => (code && !ghost ? fresh(name) : setPlay({ id: 1, name }))} />;
   return (
     <Race key={play.id} name={play.name} resume={play.resume} ghost={ghost} ghostCode={ghost ? code : ''}
-      onQuit={() => setPlay(null)} onNew={() => fresh(play.name)} />
+      onQuit={() => setPlay(null)} onNew={() => fresh(play.name)}
+      onList={() => { window.history.replaceState(null, '', '/race'); setCode(''); setPlay(null); }} />
   );
 }

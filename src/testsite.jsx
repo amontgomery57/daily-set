@@ -2,8 +2,9 @@
 //
 // Reads come from the live database, so boards, medians and leaderboards are
 // real. Nothing a tester does is written there: anything not on the READS list
-// is answered here, and results stay in this browser's storage. The one
-// exception is Send feedback, which reaches the normal inbox marked "[test site]".
+// is answered here, and results stay in this browser's storage. The exceptions
+// are Send feedback, which reaches the normal inbox marked "[test site]", and
+// the list of saved games to race, which has its own table (test_ghosts).
 import { useState } from 'react'
 import { UsedMarkToggle } from './usedmark.jsx'
 import { CLIENT_ID, googleTest } from './google.jsx'
@@ -147,7 +148,8 @@ window.fetch = async (input, opts = {}) => {
   if (h.apikey) keys = { apikey: h.apikey, Authorization: h.Authorization };
   const fn = url.pathname.split('/rpc/')[1];
   if (fn) {
-    if (READS.has(fn)) return realFetch(input, opts);
+    // The list of saved games to race has its own table, used only here.
+    if (READS.has(fn) || fn.startsWith('test_ghost_')) return realFetch(input, opts);
     let b = {}; try { b = JSON.parse(opts.body || '{}'); } catch { /* none */ }
     return reply(await answer(fn, b, opts));
   }
