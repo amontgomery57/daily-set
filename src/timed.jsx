@@ -73,19 +73,64 @@ function runningGame(name) {
 function loadDays(name) { runningGame(name); return readJson(daysKey(name)) || {}; }
 
 const Cards = ({ cards }) => <span className="grid grid-cols-3 gap-1">{cards.map((c) => <MiniCard key={c} card={DECK[c]} />)}</span>;
-function SetGrid({ title, list }) {
-  if (!list.length) return null;
-  return (
+// The board as it was, with every SET on it numbered. Your finds come first, in
+// the order you found them, then the ones you missed. A card carries the number
+// of each SET it's in; picking a number shows just that SET's three cards.
+function Review({ board, all, finds }) {
+  const [on, setOn] = useState(null);
+  const top = useRef(null);
+  const got = finds.map((f) => keyOf(f.cards));
+  const list = [...finds, ...all.filter((x) => !got.includes(keyOf(x))).map((cards) => ({ cards }))]
+    .map((x, i) => ({ ...x, n: i + 1, found: i < finds.length }));
+  const shown = list.find((x) => x.n === on);
+  const pick = (n) => setOn(n === on ? null : n);
+  const group = (title, rows, first) => rows.length > 0 && (
     <>
-      <h3 className="text-lg font-bold mt-7 mb-2" style={serif}>{title}</h3>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3">
-        {list.map(({ cards, t }) => (
-          <div key={keyOf(cards)}>
-            <Cards cards={cards} />
-            {t !== undefined && <span className="block text-[12px] text-stone-600 tabular-nums mt-0.5" style={mono}>{(t / 1000).toFixed(1)}s</span>}
-          </div>
+      <h3 className={`text-lg font-bold ${first ? 'mt-6' : 'mt-7'} mb-1 text-stone-800`} style={serif}>{title}</h3>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1 -mx-1">
+        {rows.map((x) => (
+          <button key={x.n} type="button" aria-label={`Show SET ${x.n} on the board`} aria-pressed={x.n === on}
+            onClick={() => { setOn(x.n); top.current?.scrollIntoView({ block: 'start' }); }}
+            className={`flex items-center gap-1.5 p-1 rounded ${x.n === on ? 'ring-1 ring-inset ring-[#8F7340]' : ''}`}>
+            <span className={`w-5 text-right text-[13px] tabular-nums ${x.found ? 'font-bold text-stone-900' : 'text-red-700'}`}>{x.n}</span>
+            <span className="flex-1"><Cards cards={x.cards} /></span>
+          </button>
         ))}
       </div>
+    </>
+  );
+  return (
+    <>
+      <h3 ref={top} className="text-lg font-bold mt-7 text-stone-800 scroll-mt-2" style={serif}>Every SET on the board</h3>
+      <p className="text-[14px] text-stone-600 leading-snug mb-3">
+        Each number is a SET. {finds.length > 0 && finds.length < all.length && <><b className="text-stone-900">Bold</b> ones you found, <span className="text-red-700">red</span> ones you missed. </>}Tap one to see its cards.
+      </p>
+      <div role="group" aria-label="SETs on the board" className="grid grid-cols-8 gap-1.5 mb-3">
+        {list.map((x) => (
+          <button key={x.n} type="button" aria-pressed={x.n === on} onClick={() => pick(x.n)}
+            aria-label={`SET ${x.n}, ${x.found ? 'found' : 'missed'}`}
+            className={`h-10 rounded-md border text-[14px] tabular-nums
+              ${x.n === on ? 'bg-stone-800 border-stone-800 text-white font-bold'
+                : x.found ? 'bg-white border-stone-400 text-stone-900 font-bold' : 'bg-white border-stone-300 text-red-700'}`}>{x.n}</button>
+        ))}
+      </div>
+      <div className="grid grid-cols-4 gap-x-2 gap-y-1">
+        {board.map((c) => {
+          const lit = shown?.cards.includes(c);
+          return (
+            <div key={c} data-card={c} className={shown && !lit ? 'opacity-30' : ''}>
+              <GameCard card={DECK[c]} disabled marked={lit ? 'strong' : false} />
+              <div className="min-h-[32px] pt-0.5 flex flex-wrap justify-center content-start gap-x-1.5 text-[12px] leading-[15px] tabular-nums">
+                {list.filter((x) => x.cards.includes(c)).map((x) => (
+                  <span key={x.n} className={x.found ? 'font-bold text-stone-900' : 'text-red-700'}>{x.n}</span>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {group('You found', list.filter((x) => x.found), true)}
+      {group('You missed', list.filter((x) => !x.found), !finds.length)}
     </>
   );
 }
@@ -196,8 +241,8 @@ function Game({ name, date, counts, onDone, onQuit }) {
   );
 }
 
-// How a finished game went. r: {finds, wrong, ms}, left: SETs not found.
-function Result({ title, sub, r, left, leftTitle, children }) {
+// How a finished game went. r: {finds, wrong, ms}, all: every SET on the board.
+function Result({ title, sub, r, board, all, children }) {
   const gaps = r.finds.map((f, i) => f.t - (i ? r.finds[i - 1].t : 0));
   return (
     <>
@@ -213,7 +258,7 @@ function Result({ title, sub, r, left, leftTitle, children }) {
         </tbody>
       </table>
       <div className="flex flex-col gap-2">{children}</div>
-      <SetGrid title={leftTitle} list={left.map((cards) => ({ cards }))} />
+      <Review board={board} all={all} finds={r.finds} />
     </>
   );
 }
@@ -257,22 +302,20 @@ function Day({ name, date, onBack }) {
         {back}
         <h2 className="text-2xl font-bold text-stone-800" style={serif}>{label}</h2>
         <p className="text-[15px] text-stone-600 mt-1 mb-5 leading-snug">
-          You have 60 seconds. Find as many SETs as you can. Your first try is the one that counts, and the clock doesn&rsquo;t stop.
+          You have 60 seconds. Find as many SETs as you can. The clock can&rsquo;t be paused. You can replay the board afterward, but only this first score is saved.
         </p>
         <button type="button" className={`${primary} w-full`} onClick={() => play(true)}>Go</button>
       </main>
     );
   }
-  const all = setsOn(dayBoard(date)), got = r.finds.map((f) => keyOf(f.cards));
-  const left = all.filter((x) => !got.includes(keyOf(x)));
-  const n = r.finds.length;
+  const all = setsOn(dayBoard(date)), n = r.finds.length, left = all.length - n;
   return (
     <main className="w-full max-w-md mx-auto px-4 pt-4 flex-1">
       {back}
-      <Result r={r} left={left} leftTitle={`${n ? 'The' : 'All'} ${left.length} you missed`}
-        title={left.length ? `You found ${n} of ${all.length} SETs` : `You found all ${all.length} SETs`}
+      <Result r={r} board={dayBoard(date)} all={all}
+        title={left ? `You found ${n} of ${all.length} SETs` : `You found all ${all.length} SETs`}
         sub={replay ? `Replay, doesn\u2019t count. Your score for this board is ${days[date].finds.length}.`
-          : left.length ? label : `${label}, with ${((LIMIT - r.ms) / 1000).toFixed(1)} seconds left`}>
+          : left ? label : `${label}, with ${((LIMIT - r.ms) / 1000).toFixed(1)} seconds left`}>
         {!replay && <ShareButton date={date} n={n} />}
         <button type="button" className={`${plain} w-full`} onClick={() => play(false)}>Replay for practice</button>
       </Result>
