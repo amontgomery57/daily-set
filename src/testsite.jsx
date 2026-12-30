@@ -50,6 +50,7 @@ try {
 } catch { /* ignore */ }
 
 function startOver() {
+  if (!window.confirm('Clear all your test results in this browser?')) return;
   try { localStorage.clear(); } catch { /* ignore */ }
   window.location.replace('/');
 }
@@ -102,18 +103,4 @@ window.fetch = async (input, opts = {}) => {
   return reply(rows);
 };
 
-export function TestBar() {
-  return (
-    <details className="bg-stone-800 text-white text-[13px] leading-snug">
-      <summary className="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer list-none max-w-6xl mx-auto">
-        <span>Test site. Nothing here counts on dailyset.net.</span>
-        <span className="underline underline-offset-2 flex-shrink-0">About</span>
-      </summary>
-      <div className="px-3 pb-3 max-w-6xl mx-auto space-y-2">
-        <p>New here: the 60 Seconds tab. Everything else is the same as dailyset.net.</p>
-        <button type="button" onClick={startOver}
-          className="px-3 py-1.5 border border-stone-400 rounded font-semibold">Start over as a new player</button>
-      </div>
-    </details>
-  );
-}
+export { startOver };

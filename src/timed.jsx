@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GameCard, MiniCard } from './App.jsx'
-import { FIRST_DAY, SECONDS, addDays, dayBoard, isDay, setsOn, third, today } from './timed.js'
+import { SECONDS, SIZES, boardId, dayBoard, setsOn, sizeOf, third, today } from './timed.js'
 
 // ===== 60 Seconds tab =====
-// The same 20 cards for everyone each day: find as many SETs as you can in a
-// minute. The address is /timed, or /timed#2026-12-30 for one day's board.
+// Two boards a day, 16 and 20 cards, the same for everyone: find as many SETs
+// as you can in a minute. /timed#16 and /timed#20 open today's. An archive was
+// built and set aside for now (commit e046f34).
 // The first try on a board is the one that counts. Its clock never stops:
 // leaving or reloading doesn't buy time. Scores are kept in this browser, per
 // player, until there is a table for them.
@@ -53,7 +54,7 @@ function missReason(cards) {
 
 const clock = (ms) => { const s = Math.ceil(Math.max(0, ms) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const keyOf = (cards) => [...cards].sort((a, b) => a - b).join();
-const showDay = (d, opts = { month: 'long', day: 'numeric' }) => new Date(Date.parse(d)).toLocaleDateString(undefined, { ...opts, timeZone: 'UTC' });
+const showDay = (d, opts = { month: 'long', day: 'numeric' }) => new Date(Date.parse(d.slice(0, 10))).toLocaleDateString(undefined, { ...opts, timeZone: 'UTC' });
 
 // Turn a counted game into that day's score. The first score for a day stays.
 function finish(name, g, ms) {
@@ -221,7 +222,7 @@ function ShareButton({ date, n }) {
   const [msg, setMsg] = useState('');
   const share = async () => {
     // Doesn't say how many SETs were there: that would tell a friend before they play.
-    const text = `Daily SET, 60 Seconds\n${showDay(date, { month: 'short', day: 'numeric' })}: ${n} ${n === 1 ? 'SET' : 'SETs'}\n${window.location.origin}/timed#${date}`;
+    const text = `Daily SET, 60 Seconds\n${showDay(date, { month: 'short', day: 'numeric' })}, ${sizeOf(date)} cards: ${n} ${n === 1 ? 'SET' : 'SETs'}\n${window.location.origin}/timed#${sizeOf(date)}`;
     if (navigator.share) {
       try { await navigator.share({ text }); return; } catch (e) { if (e?.name === 'AbortError') return; }
     }
@@ -230,7 +231,7 @@ function ShareButton({ date, n }) {
   return <button type="button" className={`${primary} w-full`} onClick={share} aria-live="polite">{msg || 'Share'}</button>;
 }
 
-// One day's board: the start screen, the game, then the result.
+// One board: the start screen, the game, then the result.
 function Day({ name, date, onBack }) {
   const [days, setDays] = useState(() => loadDays(name));
   const [game, setGame] = useState(() => (runningGame(name)?.date === date ? { id: 1, counts: true } : null));
@@ -248,15 +249,15 @@ function Day({ name, date, onBack }) {
   if (game && !game.over) {
     return <Game key={game.id} name={name} date={date} counts={game.counts} onDone={over} onQuit={() => setGame({ ...game, over: true })} />;
   }
-  const label = date === today() ? 'Today\u2019s board' : showDay(date);
-  const back = <button type="button" onClick={onBack} className="text-[14px] font-medium text-red-700 py-2 -mt-2 mb-1">‹ All boards</button>;
+  const label = `Today\u2019s ${sizeOf(date)}-card board`;
+  const back = <button type="button" onClick={onBack} className="text-[14px] font-medium text-red-700 py-2 -mt-2 mb-1">‹ Both boards</button>;
   if (!r) {
     return (
       <main className="w-full max-w-md mx-auto px-4 pt-4 flex-1">
         {back}
         <h2 className="text-2xl font-bold text-stone-800" style={serif}>{label}</h2>
         <p className="text-[15px] text-stone-600 mt-1 mb-5 leading-snug">
-          20 cards, 60 seconds. Find as many SETs as you can. Your first try is the one that counts, and the clock doesn&rsquo;t stop.
+          You have 60 seconds. Find as many SETs as you can. Your first try is the one that counts, and the clock doesn&rsquo;t stop.
         </p>
         <button type="button" className={`${primary} w-full`} onClick={() => play(true)}>Go</button>
       </main>
@@ -279,70 +280,36 @@ function Day({ name, date, onBack }) {
   );
 }
 
-// A month of boards. Each played day shows how many of its SETs were found.
-function Calendar({ days, onPick }) {
-  const now = today();
-  const [month, setMonth] = useState(now.slice(0, 7));
-  const [y, m] = month.split('-').map(Number);
-  const blanks = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(), count = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const step = (n) => setMonth(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7));
-  const arrow = 'w-11 h-11 flex items-center justify-center rounded-md border border-stone-300 bg-white text-stone-700 text-lg leading-none disabled:opacity-30';
-  return (
-    <>
-      <div className="flex items-center justify-between mb-2">
-        <button type="button" className={arrow} aria-label="Previous month" disabled={month <= FIRST_DAY.slice(0, 7)} onClick={() => step(-1)}>‹</button>
-        <span className="font-semibold" style={serif}>{showDay(`${month}-01`, { month: 'long', year: 'numeric' })}</span>
-        <button type="button" className={arrow} aria-label="Next month" disabled={month >= now.slice(0, 7)} onClick={() => step(1)}>›</button>
-      </div>
-      <div className="grid grid-cols-7 gap-1 text-center">
-        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => <span key={i} className="text-[11px] text-stone-500 font-semibold">{d}</span>)}
-        {Array.from({ length: blanks }, (_, i) => <span key={`b${i}`} />)}
-        {Array.from({ length: count }, (_, i) => {
-          const date = `${month}-${String(i + 1).padStart(2, '0')}`, r = days[date], open = isDay(date);
-          const total = r && setsOn(dayBoard(date)).length;
-          return (
-            <button key={date} type="button" disabled={!open} onClick={() => onPick(date)}
-              aria-label={`${showDay(date)}${r ? `, found ${r.finds.length} of ${total}` : open ? ', not played' : ''}`}
-              className={`h-12 rounded-md border flex flex-col items-center justify-center leading-tight disabled:opacity-35
-                ${r ? 'bg-stone-800 border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-800'}
-                ${date === now ? 'ring-2 ring-red-700 ring-offset-1' : ''}`}>
-              <span className={r ? 'text-[11px] text-stone-300' : 'text-[14px]'}>{i + 1}</span>
-              {r && <span className="text-[12px] font-bold tabular-nums" style={mono}>{r.finds.length}/{total}</span>}
-            </button>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
+// Today's two boards.
 function Front({ name, onOpen }) {
   const [days] = useState(() => loadDays(name));
-  const played = Object.keys(days), r = days[today()];
-  let streak = 0;
-  for (let d = r ? today() : addDays(today(), -1); days[d]?.on === d; d = addDays(d, -1)) streak++;
   return (
     <main className="w-full max-w-md mx-auto px-4 pt-5 flex-1">
       <h2 className="text-2xl font-bold text-stone-800" style={serif}>How many SETs can you find in 60 seconds?</h2>
-      <p className="text-[15px] text-stone-600 mt-1 mb-4 leading-snug">Everyone gets the same 20 cards each day, with a different number of SETs every time.</p>
-      {r && <p className="text-[15px] text-stone-800 font-semibold mb-2">You found {r.finds.length} of {setsOn(dayBoard(today())).length} today.</p>}
-      <button type="button" className={`${r ? plain : primary} w-full`} onClick={() => onOpen(today())}>{r ? 'See today\u2019s result' : 'Play today\u2019s board'}</button>
-      <h3 className="text-lg font-bold mt-8 mb-2 text-stone-800" style={serif}>Past boards</h3>
-      <p className="flex justify-between text-[14px] text-stone-700 mb-3 tabular-nums">
-        <span>Played <b>{played.length}</b></span>
-        <span>Streak <b>{streak}</b></span>
-        <span>Most found <b>{played.length ? Math.max(...played.map((d) => days[d].finds.length)) : 0}</b></span>
-      </p>
-      <Calendar days={days} onPick={onOpen} />
+      <p className="text-[15px] text-stone-600 mt-1 mb-4 leading-snug">Two boards today, the same for everyone. Try both and see which size you like.</p>
+      <ul className="border-y border-stone-300">
+        {SIZES.map((size) => {
+          const id = boardId(today(), size), r = days[id];
+          return (
+            <li key={size} className="border-t border-stone-300 first:border-t-0 py-4 flex items-center gap-3">
+              <span className="flex-1 min-w-0">
+                <span className="block text-lg font-bold text-stone-800" style={serif}>{size} cards</span>
+                <span className="block text-[14px] text-stone-600">{r ? `You found ${r.finds.length} of ${setsOn(dayBoard(id)).length}` : 'Not played yet'}</span>
+              </span>
+              <button type="button" className={r ? plain : primary} aria-label={`${r ? 'See result' : 'Play'}, ${size} cards`} onClick={() => onOpen(size)}>{r ? 'See result' : 'Play'}</button>
+            </li>
+          );
+        })}
+      </ul>
     </main>
   );
 }
 
 export default function TimedContent({ name }) {
-  const [date, setDate] = useState(() => { const h = window.location.hash.slice(1); return isDay(h) ? h : null; });
-  const open = (d) => {
-    try { window.history.replaceState(null, '', d ? `/timed#${d}` : '/timed'); } catch { /* ignore */ }
-    setDate(d); window.scrollTo(0, 0);
+  const [size, setSize] = useState(() => SIZES.find((n) => window.location.hash === `#${n}`) || null);
+  const open = (n) => {
+    try { window.history.replaceState(null, '', n ? `/timed#${n}` : '/timed'); } catch { /* ignore */ }
+    setSize(n); window.scrollTo(0, 0);
   };
-  return date ? <Day key={date} name={name} date={date} onBack={() => open(null)} /> : <Front name={name} onOpen={open} />;
+  return size ? <Day key={size} name={name} date={boardId(today(), size)} onBack={() => open(null)} /> : <Front name={name} onOpen={open} />;
 }

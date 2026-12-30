@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import TimedContent, { moveTimed } from './timed.jsx';
+import { useUsedMark } from './usedmark.jsx';
 
 // ===== SET game constants =====
 const COLORS = { purple: '#6B2D8C', green: '#1B8B3A', red: '#C9252D' };
@@ -170,6 +171,21 @@ function weeklyTypeForKey(weekKey) {
 // 4-char mask of which attributes are all-different in a set, in the order
 // color,shape,shading,number ('1' = all-differ, '0' = all-same). E.g. three
 // red solid ovals in counts 1/2/3 -> "0001".
+// Why three cards aren't a SET, from the first feature that fails.
+function missReason(a, b, c) {
+  for (const k of ['color', 'shape', 'number', 'shading']) {
+    const v = [a[k], b[k], c[k]];
+    if (new Set(v).size !== 2) continue;
+    const odd = v.find((x) => v.filter((y) => y === x).length === 1);
+    const pair = v.find((x) => x !== odd);
+    if (k === 'shape') return `two ${pair}s, one ${odd}`;
+    if (k === 'number') return `two cards with ${pair}, one with ${odd}`;
+    const w = (x) => (x === 'open' ? 'empty' : x);
+    return `two ${w(pair)}, one ${w(odd)}`;
+  }
+  return '';
+}
+
 function setDiffMask(a, b, c) {
   let m = '';
   for (const attr of ['color', 'shape', 'shading', 'number']) {
@@ -361,9 +377,9 @@ function formatMmSs(s) {
   // Times are stored as seconds with hundredths precision (e.g. 123.45 → "2:03.45").
   // Integer values from older saved data still format cleanly (e.g. 123 → "2:03.00").
   const safe = typeof s === 'number' && isFinite(s) ? s : 0;
-  const m = Math.floor(safe / 60);
-  const remaining = safe - m * 60;
-  return `${m}:${remaining.toFixed(2).padStart(5, '0')}`;
+  const cs = Math.round(safe * 100);  // round first, so 239.997 reads 4:00.00, not 3:60.00
+  const m = Math.floor(cs / 6000);
+  return `${m}:${((cs - m * 6000) / 100).toFixed(2).padStart(5, '0')}`;
 }
 
 // Compact variant for dense tables (e.g. the Players standings), where six
@@ -1340,10 +1356,12 @@ function CardBody({ card }) {
   );
 }
 
-function GameCard({ card, selected, flashing, onClick, disabled }) {
+function GameCard({ card, selected, flashing, marked, dots = 0, onClick, disabled }) {
   const border = flashing === 'bad' ? 'border-red-500 ring-2 ring-red-300 bg-red-50/40'
                 : flashing === 'dup' ? 'border-amber-500 ring-2 ring-amber-300 bg-amber-50/40'
                 : selected ? 'border-blue-500 ring-2 ring-blue-300 bg-blue-50/50'
+                : marked === 'strong' ? 'border-[#8F7340] bg-white'
+                : marked ? 'border-[#CDB48A] bg-white'
                 : 'border-gray-200 bg-white';
   return (
     <button
@@ -1355,6 +1373,13 @@ function GameCard({ card, selected, flashing, onClick, disabled }) {
         ${disabled ? '' : 'hover:border-gray-400 hover:shadow active:scale-[0.98]'}`}
     >
       <CardBody card={card} />
+      {dots > 0 && (
+        <span aria-hidden="true" className="absolute inset-x-0 bottom-[3px] flex justify-center gap-[3px] pointer-events-none">
+          {Array.from({ length: dots }, (_, i) => (
+            <span key={i} className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-[#B0925C]" />
+          ))}
+        </span>
+      )}
     </button>
   );
 }
@@ -2031,8 +2056,26 @@ function ReadyOverlay({ isPlayingToday, practice, activeDate, onStart, onHowTo }
 function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        userPaused, name, isPlayingToday, practice, activeDate,
                        onToggle, onPause, onResume, onRename, onOpenScoring,
-                       needsStart, onStart, onHowTo }) {
+                       needsStart, onStart, onHowTo, explainMisses }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
+  // Every card already used in a found SET keeps a faint outline, or a dot for
+  // each SET it's in (see usedmark.jsx). Tapping a row
+  // in "SETs Found" darkens that SET's outline until it's tapped again.
+  const [peekKey, setPeekKey] = useState(null);
+  const fresh = foundSets.length === 0;
+  useEffect(() => { setPeekKey(null); }, [puzzle, fresh]);
+  const usedMark = useUsedMark();
+  const uses = (i) => foundSets.filter((s) => s.indices.includes(i)).length;
+  const peek = foundSets.find((s) => s.key === peekKey) || null;
+  const dupKey = flash === 'dup' ? [...selected].sort((a, b) => a - b).join('-') : null;
+  // The reason for a wrong pick stays up until the next card is tapped.
+  const [missNote, setMissNote] = useState('');
+  useEffect(() => {
+    if (flash === 'bad') {
+      setMissNote(explainMisses && selected.length === 3 ? missReason(...selected.map((i) => puzzle.cards[i])) : '');
+    } else if (selected.length > 0 || fresh) setMissNote((n) => (selected.length > 0 ? '' : n));
+  }, [flash, selected, puzzle, explainMisses, fresh]);
+  useEffect(() => { setMissNote(''); }, [puzzle]);
   return (
     <>
       {practice && (
@@ -2064,7 +2107,7 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
             </>
           )}
           <span>{foundSets.length} / {targetSets} sets found</span>
-          {!needsStart && (<>
+          {!needsStart && onRename && (<>
           <span className="text-stone-300">·</span>
           <span>
             playing as{' '}
@@ -2112,12 +2155,16 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                   return (
                     <GameCard key={i} card={card}
                               selected={isSel} flashing={isFlashing}
+                              marked={peek?.indices.includes(i) ? 'strong' : usedMark === 'outline' && uses(i) > 0}
+                              dots={usedMark === 'dots' ? uses(i) : 0}
                               onClick={() => onToggle(i)} />
                   );
                 })}
               </div>
               <div className="h-6 text-center text-sm mt-3 font-medium">
-                {flash === 'bad' && <span className="text-red-600">Not a SET</span>}
+                {(flash === 'bad' || (!flash && missNote && selected.length === 0)) && (
+                  <span className="text-red-600">Not a SET{missNote && `: ${missNote}`}</span>
+                )}
                 {flash === 'dup' && <span className="text-amber-600">Already found</span>}
                 {!flash && selected.length > 0 && (
                   <span className="text-stone-500">{selected.length} selected</span>
@@ -2134,14 +2181,26 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
             <span className="text-stone-400 not-italic">({foundSets.length}/{targetSets})</span>
           </div>
           <div className="bg-white rounded-md border border-stone-300 p-2 shadow-sm">
-            <div className="grid grid-cols-3 gap-1.5">
-              {Array.from({ length: targetSets }).flatMap((_, row) =>
-                Array.from({ length: 3 }).map((_, col) => {
-                  const set = foundSets[row];
-                  const card = set ? puzzle.cards[set.indices[col]] : null;
-                  return <MiniCard key={`${row}-${col}`} card={card} />;
-                })
-              )}
+            <div className="space-y-0.5">
+              {Array.from({ length: targetSets }).map((_, row) => {
+                // Hidden while paused, like the board.
+                const set = userPaused ? null : foundSets[row];
+                const cards = [0, 1, 2].map((col) => (
+                  <MiniCard key={col} card={set ? puzzle.cards[set.indices[col]] : null} />
+                ));
+                if (!set) return <div key={row} className="grid grid-cols-3 gap-1.5 p-1">{cards}</div>;
+                const on = set.key === peekKey;
+                return (
+                  <button key={row} type="button" aria-pressed={on}
+                    aria-label={`SET ${row + 1}: show its cards on the board`}
+                    onClick={() => setPeekKey(on ? null : set.key)}
+                    style={{ touchAction: 'manipulation' }}
+                    className={`grid grid-cols-3 gap-1.5 p-1 w-full rounded transition-colors
+                      ${set.key === dupKey ? 'bg-amber-200' : on ? 'ring-1 ring-inset ring-[#8F7340]' : 'hover:bg-stone-100'}`}>
+                    {cards}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </aside>
@@ -7423,5 +7482,8 @@ export default function App() {
   );
 }
 
-// Shared with the 60 Seconds tab (timed.jsx).
-export { GameCard, MiniCard };
+// Shared with the 60 Seconds tab, the live table and the test site.
+export {
+  FeedbackSheet, GameCard, GameContent, MiniCard, SharedSvgDefs,
+  cleanName, formatMmSs, generateDailyPuzzle, isSet, makeAutoName, missReason, nameIsBlocked,
+};

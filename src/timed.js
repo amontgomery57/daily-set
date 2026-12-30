@@ -1,6 +1,6 @@
-// Rules of the timed game: 20 cards, 60 seconds, no set number of SETs.
+// Rules of the timed game: 16 or 20 cards, 60 seconds, no set number of SETs.
 export const SECONDS = 60;
-export const SIZE = 20;
+export const SIZES = [16, 20];
 
 // Cards are 0-80, one base-3 digit per feature. The card completing a SET:
 export const third = (a, b) => [1, 3, 9, 27].reduce((t, p) =>
@@ -19,7 +19,6 @@ export function setsOn(board) {
 // Everyone gets the same board on the same date, worked out from the date
 // alone. Never change `dayBoard`: every past score depends on it. New rules
 // need a new version that applies from a set date onward.
-export const FIRST_DAY = '2026-12-01';  // test site; set to the launch date before going live
 const VERSION = 'timed-1';
 function seeded(text) {
   let h = 2166136261;
@@ -33,9 +32,12 @@ function seeded(text) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-export function dayBoard(date) {
+// A board's id is its date for 20 cards, or the date and size: 2026-12-30-16.
+export const boardId = (date, size) => (size === 20 ? date : `${date}-${size}`);
+export const sizeOf = (id) => Number(id.slice(11)) || 20;
+export function dayBoard(id) {
   for (let n = 0; ; n++) {
-    const board = shuffled(seeded(`${VERSION}|${date}|${n}`)).slice(0, SIZE);
+    const board = shuffled(seeded(`${VERSION}|${id}|${n}`)).slice(0, sizeOf(id));
     if (setsOn(board).length) return board;
   }
 }
@@ -46,6 +48,3 @@ function shuffled(random) {
 }
 // Days turn over at midnight UTC, like the daily puzzle.
 export const today = () => new Date().toISOString().slice(0, 10);
-export const addDays = (date, n) => new Date(Date.parse(date) + n * 86400000).toISOString().slice(0, 10);
-export const isDay = (s) => /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s))
-  && addDays(s, 0) === s && s >= FIRST_DAY && s <= today();

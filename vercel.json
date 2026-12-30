@@ -4,6 +4,7 @@
     { "source": "/table", "destination": "/index.html" },
     { "source": "/daily", "destination": "/index.html" },
     { "source": "/timed", "destination": "/index.html" },
+    { "source": "/marks", "destination": "/index.html" },
     { "source": "/race", "destination": "/index.html" },
     { "source": "/t/:code", "destination": "/index.html" }
   ]
