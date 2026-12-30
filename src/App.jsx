@@ -2039,12 +2039,14 @@ function ReadyOverlay({ isPlayingToday, practice, activeDate, onStart, onHowTo }
                    transition-colors shadow-sm text-lg">
         Go
       </button>
+      {onHowTo && (
       <p className="text-sm text-stone-600 mt-4">
         New to SET?{' '}
         <button onClick={onHowTo} className="text-red-700 font-medium underline underline-offset-2 hover:text-red-900">
           How to play
         </button>
       </p>
+      )}
     </div>
   );
 }
