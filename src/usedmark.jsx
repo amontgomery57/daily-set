@@ -11,7 +11,7 @@ const subscribe = (f) => { listeners.add(f); return () => listeners.delete(f); }
 
 export const useUsedMark = () => useSyncExternalStore(subscribe, read);
 
-export function UsedMarkToggle() {
+export function UsedMarkToggle({ light = false }) {
   const mode = useUsedMark();
   const set = (v) => {
     memory = v;
@@ -19,12 +19,12 @@ export function UsedMarkToggle() {
     listeners.forEach((f) => f());
   };
   return (
-    <div role="group" aria-label="How used cards are marked" className="flex items-center gap-2">
+    <div role="group" aria-label="How used cards are marked" className={`flex items-center gap-2 ${light ? 'justify-between' : ''}`}>
       <span>Mark used cards with</span>
-      <span className="inline-flex border border-stone-500 rounded overflow-hidden">
+      <span className={`inline-flex border ${light ? 'border-stone-300 rounded-md bg-white' : 'border-stone-500 rounded'} overflow-hidden`}>
         {[['outline', 'Outline'], ['dots', 'Dots']].map(([v, label]) => (
           <button key={v} type="button" aria-pressed={mode === v} onClick={() => set(v)}
-            className={`px-3 py-1 font-semibold ${mode === v ? 'bg-white text-stone-900' : 'text-stone-200'}`}>
+            className={`px-3 font-semibold ${light ? 'h-10' : 'py-1'} ${mode === v ? (light ? 'bg-stone-800 text-white' : 'bg-white text-stone-900') : (light ? 'text-stone-700' : 'text-stone-200')}`}>
             {label}
           </button>
         ))}

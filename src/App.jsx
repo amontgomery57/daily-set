@@ -7280,7 +7280,7 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLin
 }
 
 // ===== Main app =====
-export default function App() {
+export default function App({ initialView = 'game' }) {
   const [todayKey, setTodayKey] = useState(() => utcDateKey());
   const [playingDate, setPlayingDate] = useState(null);
   // Practice mode: replaying a puzzle you've already solved. The game plays
@@ -7320,7 +7320,7 @@ export default function App() {
   // Timer is running unless the user actively pressed Pause.
   const [userPaused, setUserPaused] = useState(false);
 
-  const [view, setView] = useState('game');
+  const [view, setView] = useState(initialView);
   const [viewingPlayer, setViewingPlayer] = useState(null);
   // Remember where the user came from when they opened the scoring page so
   // the Back button takes them back there (game vs archives).

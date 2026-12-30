@@ -165,7 +165,7 @@ window.fetch = async (input, opts = {}) => {
   return reply(rows);
 };
 
-export function TestBar({ onTable }) {
+export function TestBar({ page }) {
   return (
     <div className="bg-stone-800 text-white text-[13px] leading-snug">
     <details>
@@ -175,11 +175,12 @@ export function TestBar({ onTable }) {
       </summary>
       <div className="px-3 pb-3 max-w-6xl mx-auto space-y-2">
         <ul className="list-disc pl-5 space-y-1">
+          <li>Timed: 1, 3 or 5 minutes to find as many SETs as you can on random boards.</li>
           <li>Google sign-in{CLIENT_ID ? '' : ' (pretend accounts for now)'}: tap your name at the top right and link Google. Then press &ldquo;Start over&rdquo; below to act like a new device, and sign in with Google to get your player back.</li>
           <li>Set database: every possible SET, how often it has come up and whether you&rsquo;ve found it. It&rsquo;s at the top of Stats.</li>
           <li>Archive: each day shows its difficulty in stars, and you can filter by Easy, Medium or Hard.</li>
           <li>Live table: play SET with a full deck. See who&rsquo;s playing and join any open table.</li>
-          <li>Race a ghost: play a full deck alone, then send the link so others can race your saved game.</li>
+          <li>Race a ghost: play a full deck alone, then send the link so others can race your saved game. Or race a computer.</li>
           <li>Cards you&rsquo;ve used in a SET stay marked. Try both styles with the switch below: an outline, or a dot for each SET the card is in. Tap a SET you&rsquo;ve found to see which cards are in it.</li>
           <li>For your first 5 puzzles, a wrong pick says what&rsquo;s wrong with it.</li>
           <li>After you finish, &ldquo;How you found them&rdquo; compares each SET with other players.</li>
@@ -189,17 +190,12 @@ export function TestBar({ onTable }) {
           className="px-3 py-1.5 border border-stone-400 rounded font-semibold">Start over as a new player</button>
       </div>
     </details>
-    <div className="px-3 pb-2 max-w-6xl mx-auto">
-      {onTable ? <a href="/" className="underline underline-offset-2">Back to the daily puzzle</a> : (
-        <span className="flex items-center justify-between gap-3 flex-wrap">
-          <UsedMarkToggle />
-          <span className="flex gap-4 font-semibold">
-            <a href="/table" className="underline underline-offset-2">Live table</a>
-            <a href="/race" className="underline underline-offset-2">Race a ghost</a>
-          </span>
-        </span>
-      )}
-    </div>
+    {page !== 'home' && (
+      <div className="px-3 pb-2 max-w-6xl mx-auto flex items-center justify-between gap-3 flex-wrap">
+        <a href="/" className="underline underline-offset-2 font-semibold">All prototypes</a>
+        {page === 'daily' && <UsedMarkToggle />}
+      </div>
+    )}
     </div>
   );
 }

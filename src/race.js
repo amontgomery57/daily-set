@@ -2,7 +2,7 @@
 // same order. A finished game is just the deck's seed plus what was found and
 // when, small enough to travel inside its own link, so nothing is stored on a
 // server.
-import { addPlayer, call, deal, newGame } from './tablegame.js'
+import { addPlayer, call, deal, newGame, setsOn } from './tablegame.js'
 
 const VERSION = 1;
 
@@ -30,6 +30,18 @@ export function replay(seed, finds) {
   deal(g, seededDeck(seed));
   for (const f of finds) if (call(g, 'me', f.cards, 0) !== 'ok') return null;
   return g;
+}
+
+// A made-up opponent who clears a fresh deck at about `pace` seconds a SET.
+export function computerRun(name, pace) {
+  const seed = newSeed(), finds = [];
+  for (let t = 0; ;) {
+    const g = replay(seed, finds);
+    if (g.status === 'done') return { seed, name, wrong: 0, finds };
+    const on = setsOn(g.board);
+    t += Math.round(pace * 100 * (0.3 + 1.4 * Math.random())) * 10;
+    finds.push({ t, cards: on[Math.floor(Math.random() * on.length)] });
+  }
 }
 
 export const runTime = (run) => run.finds[run.finds.length - 1].t;
