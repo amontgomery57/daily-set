@@ -15,7 +15,19 @@ button,select{font:16px/1.2 inherit;font-family:inherit;color:var(--ink);backgro
 button{cursor:pointer}button:hover{background:var(--head)}:focus-visible{outline:2px solid var(--link);outline-offset:1px}
 .lk{border:0;background:none;color:var(--link);padding:0;min-height:30px;font-size:14px;text-align:left;overflow-wrap:anywhere}.lk:hover{background:none;text-decoration:underline}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-</style></head><body><main>
+</style>    <script>
+      // Vercel Web Analytics. Strip group invite codes and anything after ? or #
+      // so no names or codes leave the site.
+      window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+      window.va('beforeSend', function (e) {
+        try {
+          var u = new URL(e.url);
+          return Object.assign({}, e, { url: u.origin + (/^\/j\//.test(u.pathname) ? '/j' : u.pathname) });
+        } catch (err) { return null; }
+      });
+    </script>
+    <script defer src="/_vercel/insights/script.js"></script>
+</head><body><main>
 <p><a href="/" style="color:var(--link)">Back to Daily SET</a></p><h1>Style match</h1><p class="m">How alike two players are in search habits, rhythm and mistakes. Speed is not counted. Players with 30+ recorded games, through December 28, 2026. An asterisk means 30 to 59 games: a rougher estimate.</p>
 <style>.pick{display:grid;grid-template-columns:1fr 1fr auto auto;gap:10px;align-items:end;margin:16px 0}.pick label{font-size:13px;color:var(--mut)}.pick select{display:block;width:100%;margin-top:3px}
 .res{display:grid;grid-template-columns:230px 1fr;gap:28px;border-top:1px solid var(--line);padding-top:16px}#big{font-size:68px;line-height:1;font-weight:700}#rng{margin:4px 0 12px}

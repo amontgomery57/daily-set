@@ -8,6 +8,18 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>daily-set</title>
+    <script>
+      // Vercel Web Analytics. Strip group invite codes and anything after ? or #
+      // so no names or codes leave the site.
+      window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+      window.va('beforeSend', function (e) {
+        try {
+          var u = new URL(e.url);
+          return Object.assign({}, e, { url: u.origin + (/^\/j\//.test(u.pathname) ? '/j' : u.pathname) });
+        } catch (err) { return null; }
+      });
+    </script>
+    <script defer src="/_vercel/insights/script.js"></script>
   </head>
   <body>
     <div id="root"></div>
