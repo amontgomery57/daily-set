@@ -38,7 +38,7 @@ export function moveTimed(from, to) {
 }
 
 // Why three cards aren't a SET, from the first feature that fails.
-function missReason(cards) {
+export function missReason(cards) {
   const [a, b, c] = cards.map((x) => DECK[x]);
   for (const k of ['color', 'shape', 'number', 'shading']) {
     const v = [a[k], b[k], c[k]];
@@ -76,7 +76,7 @@ const Cards = ({ cards }) => <span className="grid grid-cols-3 gap-1">{cards.map
 // The board as it was, with every SET on it numbered. Your finds come first, in
 // the order you found them, then the ones you missed. A card carries the number
 // of each SET it's in, in its corner; tapping a SET in the list picks it out.
-function Review({ board, all, finds }) {
+export function Review({ board, all, finds, missedTitle = 'You missed' }) {
   const [on, setOn] = useState(null);
   const top = useRef(null);
   const got = finds.map((f) => keyOf(f.cards));
@@ -119,7 +119,7 @@ function Review({ board, all, finds }) {
         Cards with the same number make a SET. {finds.length > 0 && finds.length < all.length && <><b className="text-stone-900">Bold</b> ones you found, <span className="text-red-700">red</span> ones you missed. </>}Tap a SET below to pick it out on the board.
       </p>
       {group('You found', list.filter((x) => x.found), true)}
-      {group('You missed', list.filter((x) => !x.found), !finds.length)}
+      {group(missedTitle, list.filter((x) => !x.found), !finds.length)}
     </>
   );
 }
@@ -345,3 +345,5 @@ export default function TimedContent({ name }) {
   };
   return size ? <Day key={size} name={name} date={boardId(today(), size)} onBack={() => open(null)} /> : <Front name={name} onOpen={open} />;
 }
+
+export { DECK, mono, plain, primary, serif };
