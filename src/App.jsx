@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useUsedMark } from './usedmark.jsx';
-import { GoogleButton, GOOGLE_MSG, googleReady } from './google.jsx';
+import TimedContent, { moveTimed } from './timed.jsx';
 
 // ===== SET game constants =====
 const COLORS = { purple: '#6B2D8C', green: '#1B8B3A', red: '#C9252D' };
@@ -171,23 +170,6 @@ function weeklyTypeForKey(weekKey) {
 // 4-char mask of which attributes are all-different in a set, in the order
 // color,shape,shading,number ('1' = all-differ, '0' = all-same). E.g. three
 // red solid ovals in counts 1/2/3 -> "0001".
-// Why three cards aren't a SET, e.g. "two red, one green": the first feature
-// where exactly two match.
-const NEW_PLAYER_GAMES = 5;  // finished puzzles before the reason stops showing
-function missReason(a, b, c) {
-  for (const k of ['color', 'shape', 'number', 'shading']) {
-    const v = [a[k], b[k], c[k]];
-    if (new Set(v).size !== 2) continue;
-    const odd = v.find((x) => v.filter((y) => y === x).length === 1);
-    const pair = v.find((x) => x !== odd);
-    if (k === 'shape') return `two ${pair}s, one ${odd}`;
-    if (k === 'number') return `two cards with ${pair}, one with ${odd}`;
-    const w = (x) => (x === 'open' ? 'empty' : x);
-    return `two ${w(pair)}, one ${w(odd)}`;
-  }
-  return '';
-}
-
 function setDiffMask(a, b, c) {
   let m = '';
   for (const attr of ['color', 'shape', 'shading', 'number']) {
@@ -379,9 +361,9 @@ function formatMmSs(s) {
   // Times are stored as seconds with hundredths precision (e.g. 123.45 → "2:03.45").
   // Integer values from older saved data still format cleanly (e.g. 123 → "2:03.00").
   const safe = typeof s === 'number' && isFinite(s) ? s : 0;
-  const cs = Math.round(safe * 100);  // round first, so 239.997 reads 4:00.00, not 3:60.00
-  const m = Math.floor(cs / 6000);
-  return `${m}:${((cs - m * 6000) / 100).toFixed(2).padStart(5, '0')}`;
+  const m = Math.floor(safe / 60);
+  const remaining = safe - m * 60;
+  return `${m}:${remaining.toFixed(2).padStart(5, '0')}`;
 }
 
 // Compact variant for dense tables (e.g. the Players standings), where six
@@ -389,9 +371,9 @@ function formatMmSs(s) {
 // 123.45 -> "2:03.4". Averages don't need hundredths to be comparable.
 function formatMmSs1(s) {
   const safe = typeof s === 'number' && isFinite(s) ? s : 0;
-  const ds = Math.round(safe * 10);  // round first, as above
-  const m = Math.floor(ds / 600);
-  return `${m}:${((ds - m * 600) / 10).toFixed(1).padStart(4, '0')}`;
+  const m = Math.floor(safe / 60);
+  const remaining = safe - m * 60;
+  return `${m}:${remaining.toFixed(1).padStart(4, '0')}`;
 }
 
 // Ultra-compact for dense/scrolling tables. Drops the "0:" on sub-minute
@@ -759,26 +741,6 @@ const Storage = {
       return typeof r === 'string' ? r : 'unavailable';
     } catch { return 'unavailable'; }
   },
-  // Google sign-in. The server keeps only a scrambled Google account number
-  // next to the player name; signing in registers this device's own secret,
-  // exactly as a password does.
-  // -> {status: 'ok', name} | {status: 'new' | 'invalid' | 'unavailable'}
-  async googleSignIn(credential) {
-    try {
-      const r = await sbRpc('google_sign_in', { p_credential: credential, p_secret: Storage.ensureSecret() });
-      return r?.status ? r : { status: 'unavailable' };
-    } catch { return { status: 'unavailable' }; }
-  },
-  // -> 'ok' | 'in_use' | 'invalid' | 'unauthorized' | 'unavailable'
-  googleLink(name, credential) {
-    return Storage._acct('google_link', { p_name: name, p_credential: credential });
-  },
-  googleUnlink(name) { return Storage._acct('google_unlink', { p_name: name }); },
-  async googleLinked(name) {
-    if (!USE_SUPABASE || !name || !googleReady()) return false;
-    try { return (await sbRpc('google_linked', { p_name: name, p_secret: Storage.ensureSecret() })) === true; }
-    catch { return false; }
-  },
   // Accounts (username = player name, plus a password). current: this
   // device's existing name, to rename it (everything moves) while creating.
   // -> 'created' | 'upgraded' | 'renamed' | 'taken' | 'exists' | 'weak' |
@@ -888,12 +850,6 @@ const Storage = {
       const sp = rows && rows.length ? rows[0].splits : null;
       return Array.isArray(sp) && sp.length ? sp : null;
     } catch { return null; }
-  },
-  // Everyone's finds for one puzzle, for the finish-screen breakdown.
-  async loadDaySplits(dateKey) {
-    if (!USE_SUPABASE) return [];
-    return cachedFetch(`dsplits:${dateKey}`, HISTORY_CACHE_TTL_MS, () => sbFetch(
-      `/results?date=eq.${encodeURIComponent(dateKey)}&splits=not.is.null&select=splits`));
   },
   async getMyResult(dateKey, playerName) {
     if (USE_SUPABASE && playerName) {
@@ -1384,12 +1340,10 @@ function CardBody({ card }) {
   );
 }
 
-function GameCard({ card, selected, flashing, marked, dots = 0, onClick, disabled }) {
+function GameCard({ card, selected, flashing, onClick, disabled }) {
   const border = flashing === 'bad' ? 'border-red-500 ring-2 ring-red-300 bg-red-50/40'
                 : flashing === 'dup' ? 'border-amber-500 ring-2 ring-amber-300 bg-amber-50/40'
                 : selected ? 'border-blue-500 ring-2 ring-blue-300 bg-blue-50/50'
-                : marked === 'strong' ? 'border-[#8F7340] bg-white'
-                : marked ? 'border-[#CDB48A] bg-white'
                 : 'border-gray-200 bg-white';
   return (
     <button
@@ -1401,13 +1355,6 @@ function GameCard({ card, selected, flashing, marked, dots = 0, onClick, disable
         ${disabled ? '' : 'hover:border-gray-400 hover:shadow active:scale-[0.98]'}`}
     >
       <CardBody card={card} />
-      {dots > 0 && (
-        <span aria-hidden="true" className="absolute inset-x-0 bottom-[3px] flex justify-center gap-[3px] pointer-events-none">
-          {Array.from({ length: dots }, (_, i) => (
-            <span key={i} className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-[#B0925C]" />
-          ))}
-        </span>
-      )}
     </button>
   );
 }
@@ -1565,6 +1512,7 @@ function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
 function TabBar({ activeTab, onChange }) {
   const tabs = [
     { id: 'game', label: "Today's Puzzle" },
+    { id: 'timed', label: '60 Seconds' },
     { id: 'archives', label: 'Archive' },
     { id: 'leaderboard', label: 'Leaderboard' },
     { id: 'stats', label: 'Stats' },
@@ -1578,7 +1526,7 @@ function TabBar({ activeTab, onChange }) {
           return (
             <button key={t.id}
               onClick={() => onChange(t.id)}
-              className={`flex-1 px-1 py-3 text-[12.5px] font-medium transition-colors relative whitespace-nowrap
+              className={`flex-1 px-1 max-[359px]:px-0 py-3 text-[12.5px] max-[359px]:text-[11px] font-medium transition-colors relative whitespace-nowrap
                          ${isActive
                            ? 'text-red-700'
                            : 'text-stone-500 hover:text-stone-800'}`}>
@@ -1620,9 +1568,7 @@ function GroupIcon({ size = 14 }) {
 //       'signin' (returning player on a new device: username + password, or
 //                 a sync code for names made before accounts existed),
 //       'rename' (existing player changing name; shows their sync code).
-function NameEntry({ initial, initialMode, onSubmit, onCreate, onGoogle, onCancel, mySecret, joining }) {
-  const [gCred, setGCred] = useState(null);   // Google account with no player yet
-  const [gMsg, setGMsg] = useState(null);
+function NameEntry({ initial, initialMode, onSubmit, onCreate, onCancel, mySecret, joining }) {
   const [mode, setMode] = useState(initialMode || (initial ? 'rename' : 'device'));
   const [input, setInput] = useState(initial || '');
   const [syncCode, setSyncCode] = useState('');
@@ -1641,31 +1587,20 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onGoogle, onCance
   const pwOk = mode === 'create' ? password.length >= 4 : password.length > 0;
   const canSubmit = valid && !busy && (!wantsPw || pwOk) && (!(mode === 'signin' && showSync) || syncCode.trim().length >= 16);
 
-  // Known Google account: straight in. New one: ask for a name to go with it.
-  const google = async (credential) => {
-    setBusy(true); setGMsg(null); setStatus(null);
-    const res = await onGoogle(credential, null);
-    setBusy(false);
-    if (res === 'ok') return;
-    if (res === 'new') { switchMode('device'); setInput(''); setGCred(credential); }
-    else setGMsg(GOOGLE_MSG[res] || GOOGLE_MSG.unavailable);
-  };
-
-  const switchMode = (m) => { setGCred(null); setGMsg(null); setMode(m); setStatus(null); setPassword(''); setShowSync(false); setSyncCode(''); };
+  const switchMode = (m) => { setMode(m); setStatus(null); setPassword(''); setShowSync(false); setSyncCode(''); };
 
   const submit = async () => {
     if (!canSubmit) return;
     setBusy(true);
     setStatus(null);
     let res;
-    if (gCred && !pwPrompt && !showSync) res = await onGoogle(gCred, trimmed);
-    else if (mode === 'create') res = await onCreate(trimmed, password);
+    if (mode === 'create') res = await onCreate(trimmed, password);
     else if (mode === 'signin') res = showSync ? await onSubmit(trimmed, syncCode.trim(), '') : await onSubmit(trimmed, '', password);
     else res = await onSubmit(trimmed, showSync ? syncCode.trim() : '', pwPrompt ? password : '');
     setBusy(false);
     if (res === 'ok') return;
     if (res === 'taken') {
-      if (mode === 'create' || gCred) setStatus('taken_account');
+      if (mode === 'create') setStatus('taken_account');
       else if (mode === 'signin') setStatus('bad_code');
       else { setStatus('taken'); setShowSync(true); }
     } else if (res === 'password' || res === 'wrong_password' || res === 'locked') {
@@ -1674,7 +1609,6 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onGoogle, onCance
     } else if (res === 'no_account') { setStatus('no_account'); setPassword(''); }
     else if (res === 'weak') setStatus('weak');
     else if (res === 'invalid') setStatus('invalid');
-    else if (res === 'in_use') setGMsg(GOOGLE_MSG.in_use);
     else setStatus('unavailable');
   };
 
@@ -1686,8 +1620,7 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onGoogle, onCance
     } catch {}
   };
 
-  const heading = gCred ? 'Pick your name'
-    : mode === 'create' ? 'Create your account'
+  const heading = mode === 'create' ? 'Create your account'
     : mode === 'signin' ? 'Sign in'
     : mode === 'device' ? "What's your name?"
     : 'Change your name';
@@ -1727,24 +1660,6 @@ function NameEntry({ initial, initialMode, onSubmit, onCreate, onGoogle, onCance
         {mode !== 'rename' && (
           <h2 className="text-lg font-bold mb-3" style={{ fontFamily: '"Georgia", serif' }}>{heading}</h2>
         )}
-
-        {gCred && (
-          <p className="-mt-1 mb-3 text-[13px] text-stone-600 leading-snug">
-            This Google account isn&rsquo;t linked to a player yet. Already play here?{' '}
-            <button type="button" onClick={() => switchMode('signin')} className={linkBtn}>Sign in the usual way</button>,
-            then link Google under My account.
-          </p>
-        )}
-        {(mode === 'signin' || mode === 'create') && onGoogle && googleReady() && (
-          <>
-            <GoogleButton onCredential={google} onBlocked={() => setGMsg("Google sign-in couldn't load on this network. Use your password instead.")} />
-            {gMsg && <p role="alert" className="mt-2 text-sm text-red-700">{gMsg}</p>}
-            <div className="flex items-center gap-3 my-4 text-xs text-stone-500">
-              <span className="flex-1 h-px bg-stone-200" />or<span className="flex-1 h-px bg-stone-200" />
-            </div>
-          </>
-        )}
-        {gCred && gMsg && <p role="alert" className="mb-3 text-sm text-red-700">{gMsg}</p>}
 
         <label htmlFor="ne-name" className="block text-sm font-medium text-stone-700 mb-1">
           {mode === 'create' || mode === 'signin' ? 'Username' : 'Your name'}
@@ -2116,26 +2031,8 @@ function ReadyOverlay({ isPlayingToday, practice, activeDate, onStart, onHowTo }
 function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                        userPaused, name, isPlayingToday, practice, activeDate,
                        onToggle, onPause, onResume, onRename, onOpenScoring,
-                       needsStart, onStart, onHowTo, explainMisses }) {
+                       needsStart, onStart, onHowTo }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
-  // Every card already used in a found SET keeps a faint outline, or a dot for
-  // each SET it's in (see usedmark.jsx). Tapping a row
-  // in "SETs Found" darkens that SET's outline until it's tapped again.
-  const [peekKey, setPeekKey] = useState(null);
-  const fresh = foundSets.length === 0;
-  useEffect(() => { setPeekKey(null); }, [puzzle, fresh]);
-  const usedMark = useUsedMark();
-  const uses = (i) => foundSets.filter((s) => s.indices.includes(i)).length;
-  const peek = foundSets.find((s) => s.key === peekKey) || null;
-  const dupKey = flash === 'dup' ? [...selected].sort((a, b) => a - b).join('-') : null;
-  // The reason for a wrong pick stays up until the next card is tapped.
-  const [missNote, setMissNote] = useState('');
-  useEffect(() => {
-    if (flash === 'bad') {
-      setMissNote(explainMisses && selected.length === 3 ? missReason(...selected.map((i) => puzzle.cards[i])) : '');
-    } else if (selected.length > 0 || fresh) setMissNote((n) => (selected.length > 0 ? '' : n));
-  }, [flash, selected, puzzle, explainMisses, fresh]);
-  useEffect(() => { setMissNote(''); }, [puzzle]);
   return (
     <>
       {practice && (
@@ -2215,16 +2112,12 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
                   return (
                     <GameCard key={i} card={card}
                               selected={isSel} flashing={isFlashing}
-                              marked={peek?.indices.includes(i) ? 'strong' : usedMark === 'outline' && uses(i) > 0}
-                              dots={usedMark === 'dots' ? uses(i) : 0}
                               onClick={() => onToggle(i)} />
                   );
                 })}
               </div>
               <div className="h-6 text-center text-sm mt-3 font-medium">
-                {(flash === 'bad' || (!flash && missNote && selected.length === 0)) && (
-                  <span className="text-red-600">Not a SET{missNote && `: ${missNote}`}</span>
-                )}
+                {flash === 'bad' && <span className="text-red-600">Not a SET</span>}
                 {flash === 'dup' && <span className="text-amber-600">Already found</span>}
                 {!flash && selected.length > 0 && (
                   <span className="text-stone-500">{selected.length} selected</span>
@@ -2241,26 +2134,14 @@ function GameContent({ puzzle, targetSets, time, foundSets, selected, flash,
             <span className="text-stone-400 not-italic">({foundSets.length}/{targetSets})</span>
           </div>
           <div className="bg-white rounded-md border border-stone-300 p-2 shadow-sm">
-            <div className="space-y-0.5">
-              {Array.from({ length: targetSets }).map((_, row) => {
-                // Hidden while paused, like the board.
-                const set = userPaused ? null : foundSets[row];
-                const cards = [0, 1, 2].map((col) => (
-                  <MiniCard key={col} card={set ? puzzle.cards[set.indices[col]] : null} />
-                ));
-                if (!set) return <div key={row} className="grid grid-cols-3 gap-1.5 p-1">{cards}</div>;
-                const on = set.key === peekKey;
-                return (
-                  <button key={row} type="button" aria-pressed={on}
-                    aria-label={`SET ${row + 1}: show its cards on the board`}
-                    onClick={() => setPeekKey(on ? null : set.key)}
-                    style={{ touchAction: 'manipulation' }}
-                    className={`grid grid-cols-3 gap-1.5 p-1 w-full rounded transition-colors
-                      ${set.key === dupKey ? 'bg-amber-200' : on ? 'ring-1 ring-inset ring-[#8F7340]' : 'hover:bg-stone-100'}`}>
-                    {cards}
-                  </button>
-                );
-              })}
+            <div className="grid grid-cols-3 gap-1.5">
+              {Array.from({ length: targetSets }).flatMap((_, row) =>
+                Array.from({ length: 3 }).map((_, col) => {
+                  const set = foundSets[row];
+                  const card = set ? puzzle.cards[set.indices[col]] : null;
+                  return <MiniCard key={`${row}-${col}`} card={card} />;
+                })
+              )}
             </div>
           </div>
         </aside>
@@ -2350,122 +2231,6 @@ function PersonalHistoryCard({ myResults, thisTime, thisDateKey }) {
         <span className="text-stone-400"> · </span>
         your <span className="font-semibold">{ordinal(rank)}-best</span> ever
       </p>
-    </div>
-  );
-}
-
-// ===== How you found them (completion screen) =====
-// Each find beside the median player's 1st, 2nd ... 6th find on this puzzle,
-// or beside the player's own usual pace when too few people have finished it.
-// Closed, it is one line; open, tapping a row marks that SET on the board.
-const OWN_PACE_MIN = 5;
-const findSecs = (s) => (s < 99.95 ? s.toFixed(1) : formatCompact(s));
-const medianGaps = (list) => {
-  const gaps = list.filter((sp) => Array.isArray(sp) && sp.length === 6).map(splitsToGaps);
-  return { n: gaps.length, med: [0, 1, 2, 3, 4, 5].map((i) => computeMedian(gaps.map((g) => g[i]))) };
-};
-function SolveBreakdown({ dateKey, name, puzzle, ownSplits }) {
-  const [data, setData] = useState(null);
-  const [open, setOpen] = useState(false);
-  const [pick, setPick] = useState(null);
-  useEffect(() => {
-    let cancelled = false;
-    setData(null); setOpen(false); setPick(null);
-    (async () => {
-      const mine = ownSplits?.length ? ownSplits : await Storage.getMySplits(dateKey, name);
-      if (!Array.isArray(mine) || mine.length !== puzzle.sets.length) return;
-      const day = await Storage.loadDaySplits(dateKey).catch(() => []);
-      const field = medianGaps((day || []).map((r) => r.splits));
-      let ref = null;
-      if (field.n >= DAY_MEDIAN_MIN_SOLVES) ref = { ...field, kind: 'field' };
-      else {
-        const past = (await Storage.loadPlayerSplits(name)).filter((r) => r.date !== dateKey);
-        const own = medianGaps(past.map((r) => r.splits));
-        if (own.n >= OWN_PACE_MIN) ref = { ...own, kind: 'own' };
-      }
-      if (cancelled) return;
-      const order = {};
-      if (ref?.kind === 'field') {
-        for (const { splits } of day) {
-          if (!Array.isArray(splits) || splits.length !== 6) continue;
-          splits.forEach((x, i) => { (order[[...x.idx].sort((a, b) => a - b).join('-')] ||= [0, 0, 0, 0, 0, 0])[i]++; });
-        }
-      }
-      setData({ mine, gaps: splitsToGaps(mine), ref, order });
-    })();
-    return () => { cancelled = true; };
-  }, [dateKey, name, puzzle, ownSplits]);
-  if (!data) return null;
-  const { mine, gaps, ref, order } = data;
-  const last = gaps.length - 1;
-  const diffs = gaps.map((g, i) => (ref ? g - ref.med[i] : g));
-  const worst = diffs.indexOf(Math.max(...diffs));
-  const nth = (i) => (i === last ? 'last' : ordinal(i + 1));
-  const than = ref?.kind === 'own' ? 'your usual' : 'the median';
-  const ahead = diffs.filter((d) => d < 0).length;
-  const say = (i) => `Your ${nth(i)} SET took ${findSecs(gaps[i])}${gaps[i] < 99.95 ? 's' : ''}` +
-    (ref ? `; ${than} is ${findSecs(ref.med[i])}${ref.med[i] < 99.95 ? 's' : ''}.` : ', your longest.');
-  const line = !ref ? say(worst)
-    : ahead === 6 ? `Faster than ${than} on all 6. ${say(diffs.indexOf(Math.min(...diffs)))}`
-    : ahead === 0 ? say(worst)
-    : `Faster than ${than} on ${ahead} of 6. ${say(worst)}`;
-  const sel = pick ?? worst;
-  const selKey = [...mine[sel].idx].sort((a, b) => a - b).join('-');
-  const ord = order[selKey];
-  const tot = ord ? ord.reduce((a, b) => a + b, 0) : 0;
-  const cols = { display: 'grid', gridTemplateColumns: ref ? '14px 96px 1fr 1fr 1fr' : '14px 96px 1fr', gap: 8, alignItems: 'center' };
-  return (
-    <div className="border-t border-stone-200 pt-3 mb-4">
-      <button type="button" aria-expanded={open} className="w-full text-left flex items-start gap-2"
-        onClick={() => { if (!open) Storage.noteEventDetail('ui_click', 'breakdown_open'); setOpen(!open); }}>
-        <span className="flex-1 min-w-0">
-          <span className="block text-sm font-semibold text-stone-700">How you found them</span>
-          <span className="block text-[13px] text-stone-600 leading-snug mt-0.5">{line}</span>
-        </span>
-        <span className="text-[13px] font-semibold text-red-700 flex-shrink-0">{open ? 'Close' : 'See all 6 ›'}</span>
-      </button>
-      {open && (
-        <div className="mt-3">
-          <div className="grid grid-cols-4 gap-1.5">
-            {puzzle.cards.map((c, i) => (
-              <GameCard key={i} card={c} disabled marked={mine[sel].idx.includes(i)} />
-            ))}
-          </div>
-          <p className="text-[12.5px] text-stone-600 mt-2 mb-2 min-h-[18px]" aria-live="polite">
-            {tot > 0 && <>{Math.round(100 * ord[0] / tot)}% of players found this one first, {Math.round(100 * ord[5] / tot)}% found it last.</>}
-          </p>
-          <div style={cols} className="text-[11px] text-stone-500 text-right px-1.5 pb-1">
-            <span /><span className="text-left">SET</span><span>You</span>
-            {ref && <><span>{ref.kind === 'own' ? 'Your usual' : 'Median'}</span><span>Gap</span></>}
-          </div>
-          {gaps.map((g, i) => (
-            <button key={i} type="button" onClick={() => setPick(i)} aria-pressed={i === sel} style={cols}
-              className={`w-full text-right text-[13px] tabular-nums px-1.5 py-1 border-t border-stone-200
-                ${i === sel ? 'bg-stone-200' : 'hover:bg-stone-50'}`}>
-              <span className="text-stone-500">{i + 1}</span>
-              <span className="grid grid-cols-3 gap-1">
-                {mine[i].idx.map((c) => <MiniCard key={c} card={puzzle.cards[c]} />)}
-              </span>
-              <span className="font-semibold text-stone-900">{findSecs(g)}</span>
-              {ref && (
-                <>
-                  <span className="text-stone-600">{findSecs(ref.med[i])}</span>
-                  <span className={diffs[i] > 0 ? 'text-red-700' : 'text-stone-600'}>
-                    {diffs[i] > 0 ? '+' : '\u2212'}{findSecs(Math.abs(diffs[i]))}
-                  </span>
-                </>
-              )}
-            </button>
-          ))}
-          {ref && (
-            <p className="text-[11px] text-stone-500 border-t border-stone-200 pt-2">
-              {ref.kind === 'own'
-                ? `Your median 1st, 2nd ... 6th find over ${ref.n} other puzzles. Too few people have played this one to compare.`
-                : `Median 1st, 2nd ... 6th find of ${ref.n} players on this puzzle.`}
-            </p>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -2631,11 +2396,6 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
           {nextSteps}
         </div>
 
-        {/* Not on replays: a second go at a known board isn't comparable. */}
-        {!practice && (
-          <SolveBreakdown dateKey={dateKey} name={name} puzzle={puzzle} ownSplits={result.splits} />
-        )}
-
         {!practice && (
         <div className="border-t border-stone-200 pt-4 mb-4">
           {groups.length > 0 && (
@@ -2709,13 +2469,6 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
 const solvedOnDay = (dateKey, result) =>
   !!result?.completedAt && utcDateKey(new Date(Number(result.completedAt))) <= dateKey;
 
-// A past puzzle's level, worked out once per date (about 1ms each).
-const _levels = {};
-const levelOf = (dateKey) => (_levels[dateKey] ||= computePuzzleDifficulty(generateDailyPuzzle(dateKey)).level);
-// The archive's difficulty filter, kept while the page stays open so it is
-// still on after playing a puzzle.
-let archiveLevel = 'all';
-
 // ===== Archives content =====
 // NYT-style monthly calendar. Each cell shows just the day number; the cell
 // background carries completion state (solid red = solved, white card =
@@ -2729,8 +2482,6 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
   const todayMonth = todayKey.substring(0, 7);  // "2026-05"
   const [viewMonth, setViewMonth] = useState((initialDate || todayKey).substring(0, 7));
   const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
-  // 'all' or a level. Opening a particular day always shows everything.
-  const [level, setLevelState] = useState(initialDate ? 'all' : archiveLevel);
 
   // Medals need this player's rank among everyone who solved each day. The
   // server returns just this player's days with rank + finisher count.
@@ -2787,54 +2538,10 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
     for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
     for (let d = 1; d <= lastDay; d++) {
       const dateKey = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      // Today's level stays hidden until it is solved, so no filter matches it.
-      const known = dateKey < todayKey || (dateKey === todayKey && !!myResults[dateKey]);
-      cells.push({ day: d, dateKey, level: known ? levelOf(dateKey) : null });
+      cells.push({ day: d, dateKey });
     }
     return cells;
-  }, [viewMonth, todayKey, myResults]);
-
-  // === Difficulty filter ===
-  const monthCount = useMemo(() => {
-    const c = {};
-    for (const lv of ['all', ...DIFFICULTY_ORDER]) {
-      const m = monthCells.filter((x) => x?.level && (lv === 'all' || x.level === lv));
-      c[lv] = { n: m.length, open: m.filter((x) => !myResults[x.dateKey]).length };
-    }
-    return c;
-  }, [monthCells, myResults]);
-  // The latest unplayed puzzle at this level before `before`.
-  const findUnplayed = (lv, before) => {
-    let d = before;
-    for (let i = 0; i < 1000; i++) {
-      d = addDaysKey(d, -1);
-      if (!myResults[d] && levelOf(d) === lv) return d;
-    }
-    return null;
-  };
-  const jumpToUnplayed = (lv, before) => {
-    const d = findUnplayed(lv, before);
-    if (d) { setViewMonth(d.slice(0, 7)); setSelectedDate(d); }
-  };
-  const pickLevel = (lv) => {
-    archiveLevel = lv;
-    setLevelState(lv);
-    Storage.noteEventDetail('ui_click', `archive_level_${lv}`);
-    if (lv !== 'all' && !(selectedDate < todayKey && levelOf(selectedDate) === lv)) selectInMonth(viewMonth, lv);
-  };
-  // Pick a day at this level in the month: the latest unplayed, else the latest.
-  const selectInMonth = (month, lv) => {
-    const [y, m] = month.split('-').map(Number);
-    let any = null;
-    for (let d = new Date(Date.UTC(y, m, 0)).getUTCDate(); d >= 1; d--) {
-      const k = `${month}-${String(d).padStart(2, '0')}`;
-      if (k >= todayKey || levelOf(k) !== lv) continue;
-      if (!myResults[k]) { setSelectedDate(k); return true; }
-      any ||= k;
-    }
-    if (any) setSelectedDate(any);
-    return !!any;
-  };
+  }, [viewMonth]);
 
   const monthLabel = useMemo(() => {
     const [y, m] = viewMonth.split('-').map(Number);
@@ -2890,9 +2597,7 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
     setPickerOpen(false);
     // Auto-select a useful day in the new month so the detail strip stays
     // populated: today for the current month, otherwise the last day of that
-    // month (so any solved-day medals are visible right away). With a filter
-    // on, a day at that level.
-    if (level !== 'all' && selectInMonth(newMonth, level)) return;
+    // month (so any solved-day medals are visible right away).
     if (newMonth === todayMonth) {
       setSelectedDate(todayKey);
     } else {
@@ -3035,35 +2740,6 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
         </button>
       </div>
 
-      {/* Difficulty filter */}
-      <div role="group" aria-label="Filter by difficulty"
-           className="grid grid-cols-4 bg-white border border-stone-300 rounded-md overflow-hidden mb-2">
-        {['all', ...DIFFICULTY_ORDER].map((lv, i) => {
-          const on = level === lv, stars = DIFFICULTY_TIERS[lv]?.stars;
-          return (
-            <button key={lv} type="button" aria-pressed={on} onClick={() => pickLevel(lv)}
-              className={`min-h-[44px] py-1 text-[13px] font-semibold leading-tight ${i ? 'border-l border-stone-200' : ''}
-                ${on ? 'bg-stone-800 text-white' : 'text-stone-800 hover:bg-stone-50'}`}>
-              {stars ? DIFFICULTY_TIERS[lv].label : 'All'}
-              {stars && (
-                <span aria-hidden="true" className={`block text-[10px] ${on ? 'text-white' : 'text-red-600'}`}>{'★'.repeat(stars)}</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex items-center justify-between gap-2 min-h-[28px] mb-2 px-1 text-[12px] text-stone-600 tabular-nums">
-        <span aria-live="polite">
-          {monthCount[level].n} {level === 'all' ? '' : `${level} `}{monthCount[level].n === 1 ? 'puzzle' : 'puzzles'}, {monthCount[level].open} not played
-        </span>
-        {level !== 'all' && (
-          <button type="button" onClick={() => jumpToUnplayed(level, selectedDate > todayKey ? todayKey : selectedDate)}
-            className="py-1.5 font-semibold text-red-700 hover:text-red-900">
-            Next unplayed {level} ›
-          </button>
-        )}
-      </div>
-
       {/* Weekday headers */}
       <div className="grid grid-cols-7 gap-1.5 mb-1.5 px-1">
         {['S','M','T','W','T','F','S'].map((d, i) => (
@@ -3078,8 +2754,7 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
       <div className="grid grid-cols-7 gap-1.5 px-1" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         {monthCells.map((cell, idx) => {
           if (!cell) return <div key={`empty-${idx}`} className="aspect-square" />;
-          const { day, dateKey, level: dayLevel } = cell;
-          const off = level !== 'all' && dayLevel !== level;  // filtered out: faded, still tappable
+          const { day, dateKey } = cell;
           const result = myResults[dateKey];
           const isToday = dateKey === todayKey;
           const isFuture = dateKey > todayKey;
@@ -3102,13 +2777,11 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
             boxShadow: shadows.length ? shadows.join(', ') : undefined,
             transform: isSelected ? 'scale(1.08)' : undefined,
             zIndex: isSelected ? 1 : undefined,
-            opacity: off ? 0.22 : undefined,
             touchAction: 'manipulation',
           };
 
           const label = `${dateKey}`
             + (solved ? ' solved' : isToday ? ' today' : isFuture ? ' future' : '')
-            + (dayLevel ? ` ${dayLevel}` : '')
             + (medal ? ` ${RANK_WORD[medal]} of ${playerCount(dateKey)} players` : '');
 
           return (
@@ -3117,14 +2790,9 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
               aria-label={label}
               style={inlineStyle}
               className={`aspect-square rounded-md text-sm font-medium
-                          flex flex-col items-center justify-center leading-none relative select-none
+                          flex items-center justify-center relative select-none
                           transition-transform duration-100 ${stateClass}`}>
               {day}
-              {dayLevel && (
-                <span aria-hidden="true" className={`text-[8px] leading-none mt-[3px] ${solved ? 'text-white' : 'text-red-600'}`}>
-                  {'★'.repeat(DIFFICULTY_TIERS[dayLevel].stars)}
-                </span>
-              )}
               {medal && (
                 <span aria-hidden="true"
                   className="absolute"
@@ -3169,10 +2837,6 @@ function ArchivesContent({ myResults, todayKey, currentName, initialDate,
         <span className="flex items-center gap-1">
           <span aria-hidden="true">🥇🥈🥉</span>
           <span>daily rank</span>
-        </span>
-        <span className="flex items-center gap-1">
-          <span aria-hidden="true" className="text-red-600">★</span>
-          <span>difficulty</span>
         </span>
       </div>
 
@@ -3655,7 +3319,7 @@ function PlayedTable({ currentName, onBack, onOpenDate }) {
   );
 }
 
-function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange, onOpenArchive, onOpenSets }) {
+function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange, onOpenArchive }) {
   // All aggregation happens server-side (stats_page RPC, cached ~10 min on
   // the server); this just reshapes the result into what the cards draw.
   // Two views: Me (this player's own numbers) and Everyone (community stats
@@ -3734,7 +3398,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
     };
   }, [raw]);
 
-  const toggle = (<>
+  const toggle = (
     <div role="tablist" aria-label="Whose stats" className="grid grid-cols-2 gap-1 p-1 mb-3 rounded-lg bg-stone-200/70">
       {[['me', 'Me'], ['everyone', 'Everyone']].map(([k, l]) => (
         <button key={k} role="tab" aria-selected={tab === k} onClick={() => onViewChange(k)}
@@ -3744,15 +3408,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
         </button>
       ))}
     </div>
-    <button type="button" onClick={onOpenSets}
-      className="w-full flex items-center justify-between gap-3 text-left bg-white border border-stone-200 rounded-md px-3 py-2.5 mb-3 hover:bg-stone-50">
-      <span>
-        <span className="block text-[13px] font-bold text-stone-900">Set database</span>
-        <span className="block text-[12px] text-stone-600">All 1,080 sets, how often each comes up and which you've found</span>
-      </span>
-      <span aria-hidden="true" className="text-red-700 text-lg leading-none">›</span>
-    </button>
-  </>);
+  );
 
   if (tab === 'me') {
     if (days === undefined || me === undefined || !stats) {
@@ -3797,7 +3453,7 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
         ))}
       </div>
 
-      {me?.standing && me.median != null && me.n >= 5 && (
+      {me?.standing && me.median != null && (
         <div className={card}>
           <div className={ctitle}>Where you stand</div>
           <div className="text-[12.5px] text-stone-700 leading-snug mt-1">
@@ -3812,6 +3468,9 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
           <div className="flex justify-between text-[9.5px] text-stone-400">
             <span>slower</span><span>faster</span>
           </div>
+          {me.n < 5 && (
+            <div className="text-[10.5px] text-stone-400 mt-1.5">Based on your first {me.n} puzzle{me.n === 1 ? '' : 's'}.</div>
+          )}
         </div>
       )}
 
@@ -4081,465 +3740,6 @@ function StatsContent({ currentName, onOpenScoring, todayKey, view, onViewChange
       <p className="text-center text-[10px] text-stone-400 mt-1">
         Live from every finished puzzle · set types decoded from tap history
       </p>
-    </main>
-  );
-}
-
-// ===== Set database =====
-// All 1,080 possible SETs: how often each has come up in a daily puzzle, when
-// this player found it, and where in the solve people tend to find it. Boards
-// come from the puzzle generator (about 1ms each), so the counts are always
-// current and need no query. Finds for one SET are read when its page opens.
-// Today's puzzle is left out until this player has solved it.
-const SETDB_FIRST_DAY = '2026-05-18';  // the first daily puzzle
-const SETDB_COLORS = ['red', 'green', 'purple'];
-const SETDB_ATTRS = ['color', 'shape', 'shading', 'number'];
-const SETDB_POW = [27, 9, 3, 1];
-const setCardId = (c) => SETDB_COLORS.indexOf(c.color) * 27 + SHAPES.indexOf(c.shape) * 9
-  + SHADINGS.indexOf(c.shading) * 3 + c.number - 1;
-const setCardOf = (id) => ({ color: SETDB_COLORS[Math.floor(id / 27)], shape: SHAPES[Math.floor(id / 9) % 3],
-  shading: SHADINGS[Math.floor(id / 3) % 3], number: id % 3 + 1 });
-const setDigit = (id, m) => Math.floor(id / m) % 3;
-const setThird = (a, b) => SETDB_POW.reduce((n, m) => n + ((6 - setDigit(a, m) - setDigit(b, m)) % 3) * m, 0);
-const setKeyOf = (ids) => [...ids].sort((x, y) => x - y).join('-');
-const setCardName = (id) => { const c = setCardOf(id); return `${c.number} ${c.shading} ${c.color} ${c.shape}`; };
-const setSetName = (ids) => ids.map(setCardName).join(', ');
-
-const SETDB_ALL = (() => {
-  const out = [];
-  for (let a = 0; a < 81; a++) for (let b = a + 1; b < 81; b++) {
-    const c = setThird(a, b);
-    if (c > b) {
-      const diffs = SETDB_ATTRS.filter((_, i) => setDigit(a, SETDB_POW[i]) !== setDigit(b, SETDB_POW[i]));
-      out.push({ key: `${a}-${b}-${c}`, ids: [a, b, c], k: diffs.length, diffs });
-    }
-  }
-  return out;
-})();
-
-// { set key: [{ date, idx }] }, newest first. idx = where its cards sat on the board.
-const _setDays = {};
-function setAppearances(lastDay) {
-  const out = {};
-  for (let d = lastDay; d >= SETDB_FIRST_DAY; d = addDaysKey(d, -1)) {
-    _setDays[d] ||= (() => {
-      const p = generateDailyPuzzle(d);
-      return p.sets.map((s) => ({ key: setKeyOf(s.map((i) => setCardId(p.cards[i]))), idx: s.join('-') }));
-    })();
-    for (const { key, idx } of _setDays[d]) (out[key] ||= []).push({ date: d, idx });
-  }
-  return out;
-}
-
-// Share of finds made 1st, 2nd ... 6th, for SETs with 1-4 attributes changing
-// (all daily puzzles, May 18 - Dec 21, 2026). The comparison line on a SET's page.
-const SETDB_TYPE_ORDER = {
-  1: [6236, 3398, 1904, 1298, 957, 869], 2: [9204, 8601, 7361, 6014, 5280, 5033],
-  3: [6542, 8598, 9519, 9911, 9922, 9941], 4: [1386, 2771, 4584, 6145, 7209, 7525],
-};
-const SETDB_MIN_FINDS = 20;
-const SETDB_TINT = ['#dedbd8', '#fde9a9', '#fbcb4a', '#e08a0b', '#8f4a04'];
-const SETDB_CARD_TINT = ['#ffffff', '#fef3c7', '#fcdf82', '#f9c33a', '#ef9f14'];
-const SETDB_SECTIONS = [null, ['One thing changes', 4, 9], ['Two things change', 2, 18],
-  ['Three things change', 2, 18], ['Everything changes', 1, 36]];
-const seenText = (n) => (n === 0 ? 'Never seen' : `Seen ${n}×`);
-const seenTitle = (n) => (n === 0 ? 'Never in a daily puzzle' : n === 1 ? 'Seen once' : `Seen ${n} times`);
-const groupName = (diffs) => {
-  if (diffs.length === 4) return 'All four';
-  if (diffs.length === 3) return `Same ${SETDB_ATTRS.find((a) => !diffs.includes(a))}`;
-  const s = diffs.join(' + ');
-  return s[0].toUpperCase() + s.slice(1);
-};
-
-function SetTile({ s, onOpen }) {
-  return (
-    <button type="button" onClick={() => onOpen(s.key)}
-      aria-label={`${setSetName(s.ids)}. ${seenText(s.days.length)}${s.found ? '' : ', not found yet'}`}
-      className="min-w-0 bg-white border border-stone-200 rounded-md px-[5px] pt-1.5 pb-1 text-center hover:border-stone-400">
-      <span className="grid grid-cols-3 gap-[3px]" style={s.found ? undefined : { opacity: 0.28, filter: 'grayscale(1)' }}>
-        {s.ids.map((id) => <MiniCard key={id} card={setCardOf(id)} />)}
-      </span>
-      <span className="block text-[11px] text-stone-600 mt-1 tabular-nums">{seenText(s.days.length)}</span>
-    </button>
-  );
-}
-
-function SetTint({ label, items }) {
-  return (
-    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[12px] text-stone-600 tabular-nums">
-      <span>{label}</span>
-      {items.map(([bg, l]) => (
-        <span key={l} className="inline-flex items-center gap-1">
-          <span className="w-3 h-3 border border-stone-300" style={{ background: bg }} />{l}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function SetList({ sets, view, setView, onOpen }) {
-  const { type, show, sort, n } = view;
-  const list = useMemo(() => {
-    const lastFound = (s) => s.found ? s.days.find((d) => d.solved).date : '';
-    return sets
-      .filter((s) => (!type || s.k === type)
-        && (show === 'all' || (show === 'mine' && s.found) || (show === 'missing' && !s.found)
-          || (show === 'never' && !s.days.length)))
-      .sort((x, y) => sort === 'recent' ? (lastFound(y) > lastFound(x) ? 1 : lastFound(y) < lastFound(x) ? -1 : 0)
-        : (sort === 'most' ? 1 : -1) * (y.days.length - x.days.length));
-  }, [sets, type, show, sort]);
-  const select = 'flex-1 min-w-0 h-11 px-2 text-[14px] border border-stone-300 rounded-md bg-white text-stone-900';
-  return (
-    <>
-      <div className="text-[12px] text-stone-600 mb-1.5">How many attributes change</div>
-      <div className="grid grid-cols-5 bg-white border border-stone-300 rounded-md overflow-hidden">
-        {[0, 1, 2, 3, 4].map((k) => {
-          const g = k ? sets.filter((s) => s.k === k) : sets;
-          const on = type === k;
-          return (
-            <button key={k} type="button" aria-pressed={on} onClick={() => setView({ type: k, n: 60 })}
-              className={`min-h-[48px] py-1.5 tabular-nums ${k ? 'border-l border-stone-200' : ''}
-                ${on ? 'bg-red-700 text-white' : 'text-stone-900 hover:bg-stone-50'}`}>
-              <span className="block text-[14px] font-bold">{k || 'All'}</span>
-              <span className="block text-[11px]">{k ? `${g.filter((s) => s.found).length}/${g.length}` : 'sets'}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex gap-2 my-2.5">
-        <select aria-label="Which sets" value={show} onChange={(e) => setView({ show: e.target.value, n: 60 })} className={select}>
-          <option value="all">All sets</option><option value="mine">Ones I've found</option>
-          <option value="missing">Ones I'm missing</option><option value="never">Never in a daily</option>
-        </select>
-        <select aria-label="Sort" value={sort} onChange={(e) => setView({ sort: e.target.value, n: 60 })} className={select}>
-          <option value="most">Most seen</option><option value="least">Least seen</option>
-          <option value="recent">Found most recently</option>
-        </select>
-      </div>
-      <div className="flex justify-between text-[12px] text-stone-600 mb-2 tabular-nums">
-        <span>{list.length.toLocaleString()} {list.length === 1 ? 'set' : 'sets'}</span><span>Faded = not found yet</span>
-      </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {list.slice(0, n).map((s) => <SetTile key={s.key} s={s} onOpen={onOpen} />)}
-      </div>
-      {list.length > n && (
-        <button type="button" onClick={() => setView({ n: n + 60 })}
-          className="w-full h-11 mt-2.5 border border-stone-300 rounded-md bg-white text-[13px] font-semibold text-stone-900 hover:bg-stone-50">
-          Show more
-        </button>
-      )}
-    </>
-  );
-}
-
-function SetGroups({ sets, view, setView, onOpen }) {
-  const groups = useMemo(() => {
-    const m = {};
-    for (const s of sets) (m[s.diffs.join('+')] ||= { key: s.diffs.join('+'), diffs: s.diffs, sets: [] }).sets.push(s);
-    for (const g of Object.values(m)) g.sets.sort((x, y) => y.days.length - x.days.length || y.found - x.found);
-    return Object.values(m);
-  }, [sets]);
-  const seen = view.mode === 'seen';
-  const cur = groups.find((g) => g.key === view.group);
-  if (cur) {
-    return (
-      <>
-        <button type="button" onClick={() => setView({ group: '' })}
-          className="block h-11 -mt-2 text-[13px] font-medium text-red-700 hover:text-red-900">‹ All groups</button>
-        <h3 className="text-[16px] font-bold text-stone-900">{groupName(cur.diffs)}</h3>
-        <div className="text-[13px] text-stone-600 mt-0.5 mb-2.5 tabular-nums">
-          {cur.sets.filter((s) => s.days.length).length} of {cur.sets.length} seen, {cur.sets.filter((s) => s.found).length} found by you
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {cur.sets.map((s) => <SetTile key={s.key} s={s} onOpen={onOpen} />)}
-        </div>
-      </>
-    );
-  }
-  return (
-    <>
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-[13px] text-stone-600">Each square is one set</div>
-        <div role="group" aria-label="Color squares by" className="flex border border-stone-300 rounded-md overflow-hidden bg-white">
-          {[['seen', 'Times seen'], ['mine', 'Found by you']].map(([k, l]) => (
-            <button key={k} type="button" aria-pressed={view.mode === k} onClick={() => setView({ mode: k })}
-              className={`h-11 px-3 text-[13px] font-semibold ${view.mode === k ? 'bg-stone-900 text-white' : 'text-stone-900'}`}>{l}</button>
-          ))}
-        </div>
-      </div>
-      {seen ? <SetTint label="Times seen" items={SETDB_TINT.map((bg, i) => [bg, ['0', '1', '2', '3', '4+'][i]])} />
-        : <SetTint label="Found" items={[[SETDB_TINT[0], 'Not yet'], ['#b91c1c', 'Yes']]} />}
-      {[1, 2, 3, 4].map((k) => {
-        const [title, cols, cells] = SETDB_SECTIONS[k];
-        return (
-          <section key={k}>
-            <h3 className="text-[13px] font-bold text-stone-900 mt-3.5 mb-1.5">{title}</h3>
-            <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-              {groups.filter((g) => g.diffs.length === k).map((g) => {
-                const order = seen ? g.sets : [...g.sets].sort((x, y) => y.found - x.found);
-                const hits = g.sets.filter((s) => (seen ? s.days.length : s.found)).length;
-                return (
-                  <button key={g.key} type="button" onClick={() => setView({ group: g.key })}
-                    aria-label={`${groupName(g.diffs)}: ${hits} of ${g.sets.length} ${seen ? 'seen' : 'found by you'}`}
-                    className="min-w-0 min-h-[44px] text-left text-stone-900">
-                    <span className="flex justify-between gap-1 text-[12px] mb-1 whitespace-nowrap tabular-nums">
-                      <span>{groupName(g.diffs)}</span><span className="text-stone-600">{hits}/{g.sets.length}</span>
-                    </span>
-                    <span className="grid gap-px" style={{ gridTemplateColumns: `repeat(${cells}, minmax(0, 1fr))` }}>
-                      {order.map((s) => (
-                        <span key={s.key} className="h-2"
-                          style={{ background: seen ? SETDB_TINT[Math.min(4, s.days.length)] : s.found ? '#b91c1c' : SETDB_TINT[0] }} />
-                      ))}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        );
-      })}
-    </>
-  );
-}
-
-function SetCardChart({ sets, view, setView, onOpen }) {
-  const { a, b } = view;
-  const { by, use, lo, step } = useMemo(() => {
-    const m = {}, u = Array(81).fill(0);
-    for (const s of sets) { m[s.key] = s; for (const i of s.ids) u[i] += s.days.length; }
-    const low = Math.min(...u);
-    return { by: m, use: u, lo: low, step: (Math.max(...u) - low) / 5 || 1 };
-  }, [sets]);
-  const setOf = (x, y) => by[setKeyOf([x, y, setThird(x, y)])];
-  const trio = a !== null && b !== null ? setOf(a, b) : null;
-  const tap = (i) => {
-    if (a === null || b !== null) setView({ a: i, b: null });
-    else if (a === i) setView({ a: null, b: null });
-    else setView({ b: i });
-  };
-  const most = (l) => [...l].sort((x, y) => y.days.length - x.days.length);
-  let title, sub, tiles;
-  if (trio) {
-    const mine = trio.days.filter((d) => d.solved).length;
-    title = seenTitle(trio.days.length);
-    sub = !trio.days.length ? 'These three make a set, but it hasn’t come up yet.'
-      : mine ? `You've found it ${mine === 1 ? 'once' : `${mine} times`}.` : 'You haven’t found it yet.';
-    tiles = [trio];
-  } else if (a !== null) {
-    const own = sets.filter((s) => s.ids.includes(a));
-    title = setCardName(a);
-    sub = `${own.filter((s) => s.days.length).length} of its 40 sets have come up. Tap a second card to see the set they make.`;
-    tiles = most(own);
-  } else {
-    title = 'Most seen sets'; sub = 'Tap any card above to see its 40 sets.'; tiles = most(sets).slice(0, 12);
-  }
-  return (
-    <>
-      <div className="grid grid-cols-3 gap-[5px]">
-        {[0, 1, 2].flatMap((c) => [1, 0, 2].map((sh) => (
-          <div key={`${c}${sh}`} className="grid grid-cols-3 gap-0.5">
-            {[2, 1, 0].flatMap((sd) => [0, 1, 2].map((n) => {
-              const i = c * 27 + sh * 9 + sd * 3 + n;
-              const on = trio ? trio.ids.includes(i) : i === a;
-              const lvl = a === null ? Math.floor((use[i] - lo) / step) : i === a ? 0 : setOf(a, i).days.length;
-              return (
-                <button key={i} type="button" onClick={() => tap(i)} aria-label={setCardName(i)} aria-pressed={on}
-                  className="relative h-[38px] sm:h-[46px] min-w-0 border border-stone-300 rounded-[3px] flex items-center"
-                  style={{ background: SETDB_CARD_TINT[Math.min(4, lvl)], opacity: trio && !on ? 0.35 : 1,
-                           boxShadow: on ? '0 0 0 2px #1d4ed8' : undefined, zIndex: on ? 1 : undefined }}>
-                  <span className="relative block w-full max-w-[44px] mx-auto" style={{ aspectRatio: CARD_ASPECT }}>
-                    <CardBody card={setCardOf(i)} />
-                  </span>
-                </button>
-              );
-            }))}
-          </div>
-        )))}
-      </div>
-      <div className="mt-2.5 mb-3.5">
-        <SetTint label={a === null ? 'Times in a set' : 'Times seen'}
-          items={SETDB_CARD_TINT.map((bg, i) => [bg, a === null ? `${Math.ceil(lo + i * step)}+` : ['0', '1', '2', '3', '4+'][i]])} />
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-[15px] font-bold text-stone-900">{title}</h3>
-        {a !== null && (
-          <button type="button" onClick={() => setView({ a: null, b: null })}
-            className="h-11 -my-3 pl-3 text-[13px] font-semibold text-red-700 hover:text-red-900">Clear</button>
-        )}
-      </div>
-      <div className="text-[13px] text-stone-600 mt-0.5 mb-2.5">{sub}</div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {tiles.map((s) => <SetTile key={s.key} s={s} onOpen={onOpen} />)}
-      </div>
-    </>
-  );
-}
-
-function SetDetail({ s, places, onBack, onOpenDate }) {
-  // Where in the solve everyone found it, over every puzzle it was in.
-  const [order, setOrder] = useState(undefined);  // undefined = loading, null = failed
-  useEffect(() => {
-    let cancelled = false;
-    setOrder(undefined);
-    Promise.all(s.days.map((d) => Storage.loadDaySplits(d.date).then((rows) => {
-      const h = [0, 0, 0, 0, 0, 0];
-      for (const { splits } of rows || []) {
-        if (!Array.isArray(splits) || splits.length !== 6) continue;
-        const i = splits.findIndex((x) => [...x.idx].sort((p, q) => p - q).join('-') === d.idx);
-        if (i >= 0) h[i]++;
-      }
-      return h;
-    }))).then((hs) => { if (!cancelled) setOrder([0, 1, 2, 3, 4, 5].map((i) => hs.reduce((t, h) => t + h[i], 0))); })
-      .catch(() => { if (!cancelled) setOrder(null); });
-    return () => { cancelled = true; };
-  }, [s]);
-  const same = SETDB_ATTRS.filter((x) => !s.diffs.includes(x));
-  const total = order ? order.reduce((x, y) => x + y, 0) : 0;
-  const typ = SETDB_TYPE_ORDER[s.k], typTotal = typ.reduce((x, y) => x + y, 0);
-  const p = (order || []).map((v) => v / (total || 1)), q = typ.map((v) => v / typTotal);
-  const max = Math.max(...p, ...q);
-  const pct = (v) => `${Math.round(v * 100)}%`;
-  const solved = s.days.filter((d) => d.solved), hidden = s.days.length - solved.length;
-  const box = 'bg-white border border-stone-200 rounded-md mt-2.5';
-  return (
-    <>
-      <button type="button" onClick={onBack} className="block h-11 -mt-1 text-[13px] font-medium text-red-700 hover:text-red-900">‹ Set database</button>
-      <div role="img" aria-label={setSetName(s.ids)} className="grid grid-cols-3 gap-2">
-        {s.ids.map((id) => (
-          <div key={id} className="relative bg-white border border-stone-300 rounded-md" style={{ aspectRatio: CARD_ASPECT }}>
-            <CardBody card={setCardOf(id)} />
-          </div>
-        ))}
-      </div>
-      <h2 className="text-xl font-bold text-stone-900 mt-3.5" style={{ fontFamily: '"Georgia", serif' }}>{seenTitle(s.days.length)}</h2>
-      <div className="text-[13px] text-stone-600">
-        Different: {s.diffs.join(', ')}{same.length > 0 && `. Same: ${same.join(', ')}`}
-      </div>
-
-      {s.days.length > 0 && order === undefined && <div className={`${box} p-3 text-[13px] text-stone-500`}>Loading finds…</div>}
-      {order === null && <div className={`${box} p-3 text-[13px] text-stone-500`}>Couldn't load finds. Go back and open this set again.</div>}
-      {total >= SETDB_MIN_FINDS && (
-        <>
-          <div className={`${box} grid grid-cols-3 divide-x divide-stone-200 tabular-nums`}>
-            {[[(order.reduce((t, v, i) => t + v * (i + 1), 0) / total).toFixed(1), 'average place, out of 6'],
-              [pct(p[0]), 'of players found it first'], [pct(p[5]), 'of players found it last']].map(([v, l]) => (
-              <div key={l} className="px-3 py-2.5">
-                <div className="text-xl font-bold text-stone-900">{v}</div>
-                <div className="text-[11px] text-stone-600 leading-tight mt-0.5">{l}</div>
-              </div>
-            ))}
-          </div>
-          <div className={`${box} p-3`}>
-            <h3 className="text-[13px] font-bold text-stone-900">When players find it</h3>
-            <div className="text-[12px] text-stone-600 mt-0.5 tabular-nums">
-              {total.toLocaleString()} finds. Black line: all sets with {s.k} {s.k === 1 ? 'attribute' : 'attributes'} changing.
-            </div>
-            <div className="grid grid-cols-6 gap-2 mt-3 text-center text-[11px] tabular-nums">
-              {p.map((v, i) => (
-                <div key={i}>
-                  <div className="text-stone-900 mb-1">{pct(v)}</div>
-                  <div className="relative h-24 border-b border-stone-400">
-                    <div className="absolute inset-x-1 bottom-0" style={{ background: '#dc8a8a', height: `${v / max * 94}%` }} />
-                    <div className="absolute inset-x-0 h-0.5 bg-stone-900" style={{ bottom: `${q[i] / max * 94}%` }} />
-                  </div>
-                  <div className="text-stone-600 mt-1">{ordinal(i + 1)}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </>
-      )}
-
-      <div className={`${box} overflow-hidden text-[13px] tabular-nums`}>
-        <div className="flex justify-between px-3 py-2 text-[11px] font-semibold text-stone-600 bg-stone-50 border-b border-stone-300">
-          <span>{s.days.length ? 'Puzzle' : 'No daily puzzles yet'}</span>{solved.length > 0 && <span>You found it</span>}
-        </div>
-        {solved.map((d) => {
-          const at = (places[d.date] || []).findIndex((x) => x === d.idx);
-          return (
-            <button key={d.date} type="button" onClick={() => onOpenDate(d.date)}
-              className="w-full flex justify-between px-3 py-2.5 border-b border-stone-100 text-stone-900 hover:bg-stone-50">
-              <span>{shortWeekday(d.date)} {formatPlayedDate(d.date)}</span><span>{at >= 0 ? ordinal(at + 1) : 'Yes'}</span>
-            </button>
-          );
-        })}
-        {hidden > 0 && (
-          <div className="px-3 py-2.5 text-stone-600">
-            {solved.length ? `${hidden} more ${hidden === 1 ? 'puzzle' : 'puzzles'}` : `${hidden} ${hidden === 1 ? 'puzzle' : 'puzzles'}`} you haven't played
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
-
-function SetDatabase({ name, myResults, todayKey, onBack, onOpenDate }) {
-  const [view, patch] = useState({ tab: 'groups', type: 0, show: 'all', sort: 'most', n: 60, mode: 'seen', group: '', a: null, b: null });
-  const setView = (o) => patch((v) => ({ ...v, ...o }));
-  const [open, setOpen] = useState('');
-  const scrollRef = useRef(0);
-  const sets = useMemo(() => {
-    const days = setAppearances(myResults[todayKey] ? todayKey : addDaysKey(todayKey, -1));
-    return SETDB_ALL.map((s) => {
-      const d = (days[s.key] || []).map((x) => ({ ...x, solved: !!myResults[x.date] }));
-      return { ...s, days: d, found: d.some((x) => x.solved) };
-    });
-  }, [myResults, todayKey]);
-
-  // The order this player found each puzzle's SETs in: { date: [idx, ...] }
-  const [places, setPlaces] = useState({});
-  useEffect(() => {
-    let cancelled = false;
-    const add = (out, date, splits) => {
-      if (Array.isArray(splits)) out[date] = splits.map((x) => [...x.idx].sort((p, q) => p - q).join('-'));
-    };
-    Storage.loadPlayerSplits(name).catch(() => []).then((rows) => {
-      if (cancelled) return;
-      const out = {};
-      for (const [d, r] of Object.entries(lsListResults(name))) add(out, d, r?.splits);
-      for (const r of rows || []) add(out, r.date, r.splits);
-      setPlaces(out);
-    });
-    return () => { cancelled = true; };
-  }, [name]);
-
-  const openSet = (key) => {
-    scrollRef.current = window.scrollY;
-    Storage.noteEventDetail('ui_click', 'setdb_open_set');
-    setOpen(key);
-    requestAnimationFrame(() => window.scrollTo(0, 0));
-  };
-  const closeSet = () => { setOpen(''); requestAnimationFrame(() => window.scrollTo(0, scrollRef.current)); };
-
-  const cur = open && sets.find((s) => s.key === open);
-  const found = sets.filter((s) => s.found).length;
-  const Tab = view.tab === 'list' ? SetList : view.tab === 'chart' ? SetCardChart : SetGroups;
-  return (
-    <main className="flex-1 p-3 max-w-md w-full mx-auto">
-      {cur ? <SetDetail s={cur} places={places} onBack={closeSet} onOpenDate={onOpenDate} /> : (
-        <>
-          <button type="button" onClick={onBack} className="block h-8 -mt-1 text-[13px] font-medium text-red-700 hover:text-red-900">‹ Stats</button>
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-xl font-bold text-stone-900" style={{ fontFamily: '"Georgia", serif' }}>Set database</h2>
-            <span className="text-[13px] text-stone-600 tabular-nums">
-              You've found <b className="text-stone-900">{found.toLocaleString()}</b> of 1,080
-            </span>
-          </div>
-          <div className="h-1.5 bg-stone-200 rounded-sm overflow-hidden mt-2">
-            <div className="h-full bg-red-700" style={{ width: `${found / 10.8}%` }} />
-          </div>
-          <p className="text-[12px] text-stone-600 mt-1.5 mb-3">Counts every daily puzzle since May 18, 2026.</p>
-          <div role="tablist" aria-label="View" className="grid grid-cols-3 bg-white border border-stone-300 rounded-md overflow-hidden mb-3.5">
-            {[['groups', 'Groups'], ['list', 'List'], ['chart', 'Card chart']].map(([k, l], i) => (
-              <button key={k} type="button" role="tab" aria-selected={view.tab === k}
-                onClick={() => { Storage.noteEventDetail('ui_click', `setdb_${k}`); setView({ tab: k, group: '' }); }}
-                className={`h-11 text-[13px] font-semibold ${i ? 'border-l border-stone-200' : ''}
-                  ${view.tab === k ? 'bg-red-700 text-white' : 'text-stone-900 hover:bg-stone-50'}`}>{l}</button>
-            ))}
-          </div>
-          <Tab sets={sets} view={view} setView={setView} onOpen={openSet} />
-        </>
-      )}
     </main>
   );
 }
@@ -6816,6 +6016,7 @@ function GroupPage({ group, name, todayKey, justCreated, onDismissCreated, onBac
 // exactly where it is. Changing the username here renames the player and
 // moves all of it to the new name (server: create_account with p_current).
 function moveLocalResults(from, to) {
+  moveTimed(from, to);
   try {
     const src = mineKey(from, ''), keys = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -6874,7 +6075,7 @@ function PwInput({ id, label, value, onChange, onEnter, autoComplete = 'current-
 // ===== My account =====
 // Opened by tapping your name in the header. Players with a password manage
 // their sign-in here; players without one get the Create account card first.
-function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoogle, puzzles, since, groups, onBack, onOpenStats, onOpenGroup,
+function AccountContent({ name, hasAccount, puzzles, since, groups, onBack, onOpenStats, onOpenGroup,
                           onOpenJoin, onCreateAccount, onChangeName, onSwitch, onRenamed, onSignedOut,
                           onDeleted }) {
   const [info, setInfo] = useState(null);
@@ -6936,7 +6137,7 @@ function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoo
           <h1 className="text-2xl font-bold truncate" style={{ fontFamily: '"Georgia", serif' }}>{cleanName(name)}</h1>
           <div className="text-[12px] text-stone-500">
             {[sinceLbl && `Playing since ${sinceLbl}`, `${count} puzzle${count === 1 ? '' : 's'}`,
-              hasAccount === false && hasGoogle === false && 'only this device knows you'].filter(Boolean).join(' · ')}
+              hasAccount === false && 'only this device knows you'].filter(Boolean).join(' · ')}
           </div>
         </div>
       </div>
@@ -6947,56 +6148,13 @@ function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoo
 
       <div className={section}>{linkRow('My stats', null, onOpenStats)}</div>
 
-      {hasAccount === false && hasGoogle === false && (
+      {hasAccount === false && (
         <div className="bg-white rounded-lg border-2 border-stone-800 p-3.5 mb-3 flex flex-col gap-2.5">
           <h2 className="text-[15px] font-bold">Create an account</h2>
           <p className="text-[12.5px] text-stone-600 leading-relaxed">
             Add a password so you can sign in on any phone or computer. Your {count} puzzle{count === 1 ? '' : 's'}, stats and groups come with you.
           </p>
           <button onClick={onCreateAccount} className={primary}>Create account</button>
-        </div>
-      )}
-
-      {googleReady() && hasGoogle !== null && (
-        <div className={section}>
-          <h2 className={shead}>GOOGLE</h2>
-          {hasGoogle ? (
-            <>
-              <div className={row}>
-                <span className="flex-1 leading-snug">
-                  <span className="block text-[14px] font-semibold">Linked</span>
-                  <span className="block text-[11.5px] text-stone-500">Use &ldquo;Continue with Google&rdquo; to sign in on any device.</span>
-                </span>
-                <button onClick={() => open('google')} className={smallBtn} aria-expanded={panel === 'google'}>
-                  {panel === 'google' ? 'Cancel' : 'Unlink'}</button>
-              </div>
-              {panel === 'google' && (
-                <div className="px-3.5 py-3 bg-stone-50 flex flex-col gap-2.5">
-                  <p className="text-[12.5px] text-stone-600">
-                    {hasAccount ? "You'll still have your password. " : "You have no password, so your sync code will be the only way to sign in elsewhere. "}
-                    Your puzzles, stats and groups stay.
-                  </p>
-                  {err('google')}
-                  <button className={primary} disabled={busy} onClick={() => run(onUnlinkGoogle, 'Google unlinked.')}>
-                    {busy ? 'Unlinking…' : 'Unlink Google'}</button>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="px-3.5 py-3 flex flex-col gap-2.5">
-              <p className="text-[12.5px] text-stone-600 leading-relaxed">
-                Link Google to <strong>{cleanName(name)}</strong> to sign in anywhere without a password. We don&rsquo;t keep your email or real name.
-              </p>
-              <GoogleButton
-                onCredential={async (c) => {
-                  const r = await onLinkGoogle(c);
-                  setMsg(r === 'ok' ? { panel: null, text: `Google is linked to ${cleanName(name)}.`, ok: true }
-                    : { panel: 'glink', text: GOOGLE_MSG[r] || GOOGLE_MSG.unavailable });
-                }}
-                onBlocked={() => setMsg({ panel: 'glink', text: "Google sign-in couldn't load on this network." })} />
-              {err('glink')}
-            </div>
-          )}
         </div>
       )}
 
@@ -7079,7 +6237,7 @@ function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoo
         {linkRow('Sign in to a different account', 'Someone else on this device, or you under another name', onSwitch)}
         <div className="px-3.5 py-3 flex flex-col gap-1.5">
           <span className="text-[11.5px] text-stone-500 leading-snug">
-            {hasAccount || hasGoogle
+            {hasAccount
               ? 'Backup sync code. Also opens this account on another device.'
               : `Sync code for ${cleanName(name)}. Without an account, it's the only way back in on another device.`}
           </span>
@@ -7095,13 +6253,13 @@ function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoo
       </div>
 
       <div className="flex flex-col items-start gap-1 px-1 mt-1">
-        {(hasAccount || hasGoogle) && (
+        {hasAccount && (
           <>
             <button onClick={() => open('signout')} className="py-2 text-[13px] font-semibold text-stone-700 hover:text-stone-900">
               Sign out of this device</button>
             {panel === 'signout' && (
               <div className="w-full mb-2 p-3 rounded-lg bg-white shadow-sm flex flex-col gap-2.5">
-                <p className="text-[12.5px] text-stone-600">You'll need {hasGoogle ? (hasAccount ? 'Google or your password' : 'your Google account') : 'your password'} to sign back in here. Good to do on a shared computer.</p>
+                <p className="text-[12.5px] text-stone-600">You'll need your password to sign back in here. Good to do on a shared computer.</p>
                 {err('signout')}
                 <button className={primary} disabled={busy}
                   onClick={() => run(() => Storage.signOutDevice(name), '', () => { Storage.signOutLocal(); onSignedOut(); })}>
@@ -7144,8 +6302,7 @@ function AccountContent({ name, hasAccount, hasGoogle, onLinkGoogle, onUnlinkGoo
   );
 }
 
-function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLinkGoogle }) {
-  const [viaGoogle, setViaGoogle] = useState(false);
+function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone }) {
   const [username, setUsername] = useState(name);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -7200,9 +6357,8 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLin
         {done ? (
           <>
             <p className="text-sm text-stone-700 leading-relaxed">
-              On any other phone or computer, choose <strong>Sign in</strong> and{' '}
-              {viaGoogle ? <>press <strong>Continue with Google</strong></>
-                : <>enter username <strong>{cleanName(done)}</strong> and your password</>}. Everything you've played comes with you.
+              On any other phone or computer, choose <strong>Sign in</strong> and enter
+              username <strong>{cleanName(done)}</strong> and your password. Everything you've played comes with you.
             </p>
             <button onClick={onClose}
               className="h-11 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[15px] font-semibold">
@@ -7212,26 +6368,8 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLin
         ) : (
           <>
             <p className="text-sm text-stone-600 leading-relaxed">
-              {googleReady() ? 'Sign in on any device with Google or a password.' : 'Add a password so you can sign in on any device.'} {what.charAt(0).toUpperCase() + what.slice(1)} stay with your account.
+              Add a password so you can sign in on any device. {what.charAt(0).toUpperCase() + what.slice(1)} stay with your account.
             </p>
-            {googleReady() && (
-              <>
-                <GoogleButton
-                  onCredential={async (c) => {
-                    setStatus(null);
-                    const r = await onLinkGoogle(c);
-                    if (r === 'ok') { setViaGoogle(true); setDone(name); }
-                    else setStatus(`google_${r}`);
-                  }}
-                  onBlocked={() => setStatus('google_unavailable')} />
-                {String(status).startsWith('google_') && (
-                  <p role="alert" className="text-sm text-red-700">{GOOGLE_MSG[status.slice(7)] || GOOGLE_MSG.unavailable}</p>
-                )}
-                <div className="flex items-center gap-3 text-xs text-stone-500">
-                  <span className="flex-1 h-px bg-stone-200" />or use a password<span className="flex-1 h-px bg-stone-200" />
-                </div>
-              </>
-            )}
             <div className="flex flex-col gap-1">
               <label htmlFor="acct-user" className="text-sm font-medium text-stone-700">Username</label>
               <input id="acct-user" type="text" value={username} maxLength={20} autoComplete="username"
@@ -7247,7 +6385,7 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLin
             <div className="flex flex-col gap-1">
               <label htmlFor="acct-pw" className="text-sm font-medium text-stone-700">Password</label>
               <div className="relative">
-                <input id="acct-pw" type={showPw ? 'text' : 'password'} value={password} maxLength={64} autoFocus={!googleReady()}
+                <input id="acct-pw" type={showPw ? 'text' : 'password'} value={password} maxLength={64} autoFocus
                   autoComplete="new-password"
                   onChange={(e) => { setPassword(e.target.value); if (status === 'weak') setStatus(null); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
@@ -7280,7 +6418,7 @@ function CreateAccountSheet({ name, puzzles, groupsCount, onClose, onDone, onLin
 }
 
 // ===== Main app =====
-export default function App({ initialView = 'game' }) {
+export default function App() {
   const [todayKey, setTodayKey] = useState(() => utcDateKey());
   const [playingDate, setPlayingDate] = useState(null);
   // Practice mode: replaying a puzzle you've already solved. The game plays
@@ -7320,7 +6458,8 @@ export default function App({ initialView = 'game' }) {
   // Timer is running unless the user actively pressed Pause.
   const [userPaused, setUserPaused] = useState(false);
 
-  const [view, setView] = useState(initialView);
+  const [view, setView] = useState(() => (/^\/timed\/?$/.test(window.location.pathname) ? 'timed' : 'game'));
+  const [timedVisit, setTimedVisit] = useState(0);  // tapping the 60 Seconds tab goes back to its front page
   const [viewingPlayer, setViewingPlayer] = useState(null);
   // Remember where the user came from when they opened the scoring page so
   // the Back button takes them back there (game vs archives).
@@ -7348,14 +6487,11 @@ export default function App({ initialView = 'game' }) {
   const [sheet, setSheet] = useState(null);               // {mode, code}
   // Does the current name have an account (password)? null = unknown yet.
   const [hasAccount, setHasAccount] = useState(null);
-  const [hasGoogle, setHasGoogle] = useState(null);     // same, for a linked Google account
   const [accountSheet, setAccountSheet] = useState(false);
   useEffect(() => {
     setHasAccount(null);
-    setHasGoogle(null);
     if (!name || !USE_SUPABASE) return;
     let cancelled = false;
-    Storage.googleLinked(name).then((v) => { if (!cancelled) setHasGoogle(v); });
     Storage.nameHasPassword(name).then((v) => { if (!cancelled) setHasAccount(v); });
     return () => { cancelled = true; };
   }, [name]);
@@ -7427,7 +6563,7 @@ export default function App({ initialView = 'game' }) {
         setShowReady(true);
         setNameState(auto);
         setLoadingName(false);
-        setView('game');
+        setView((v) => (v === 'timed' ? v : 'game'));
         return;
       }
       if (!Storage.getSecret()) {
@@ -7544,6 +6680,7 @@ export default function App({ initialView = 'game' }) {
         n = makeAutoName();
         await Storage.setName(n);
         setAutoPendingName(n);
+        moveTimed(from, n);
         autoRenameRef.current = { from, to: n };  // same player: keep the puzzle going
         setNameState(n);
       }
@@ -7732,8 +6869,8 @@ export default function App({ initialView = 'game' }) {
           // Final time as seconds with 2-decimal precision (e.g. 123.45)
           const finalTime = Math.round(accumulatedMsRef.current / 10) / 100;
           setTime(finalTime);
+          const newResult = { time: finalTime, completedAt: Date.now(), practice: practiceMode };
           const splits = splitsRef.current;
-          const newResult = { time: finalTime, completedAt: Date.now(), practice: practiceMode, splits };
           const misses = missesRef.current;
           if (practiceMode) {
             // Replay: never touches results/ or the leaderboard. We do log it
@@ -7824,32 +6961,6 @@ export default function App({ initialView = 'game' }) {
     return r;  // 'weak' | 'invalid' | 'unavailable'
   };
 
-  // Google sign-in. newName: the name picked for a Google account that has no
-  // player yet; it is claimed first, then linked.
-  const handleGoogle = async (credential, newName) => {
-    if (!newName) {
-      const r = await Storage.googleSignIn(credential);
-      if (r.status !== 'ok') return r.status;
-      await finishSignIn(r.name, 'ok');
-      setHasGoogle(true);
-      return 'ok';
-    }
-    const c = await Storage.claimName(newName, Storage.ensureSecret());
-    if (c !== 'claimed' && c !== 'ok') return c;
-    const l = await Storage.googleLink(newName, credential);
-    if (l !== 'ok') return l;
-    await finishSignIn(newName, 'ok');
-    setHasGoogle(true);
-    return 'ok';
-  };
-  // Existing player: add Google to the name in use. History doesn't move.
-  const linkGoogle = async (credential) => {
-    const n = (await ensureClaimed()) || name;
-    const r = await Storage.googleLink(n, credential);
-    if (r === 'ok') setHasGoogle(true);
-    return r;
-  };
-
   const finishSignIn = async (typed, res) => {
     // Names match in any casing at sign-in, but results are stored under the
     // registered spelling. Signing in as "eliza" must become "Eliza", or the
@@ -7906,8 +7017,9 @@ export default function App({ initialView = 'game' }) {
   // Tab navigation
   const activeTab = (view === 'account' || view === 'switch') ? null
                   : view === 'archives' ? 'archives'
+                  : view === 'timed' ? 'timed'
                   : view === 'leaderboard' ? 'leaderboard'
-                  : (view === 'stats' || view === 'played' || view === 'sets') ? 'stats'
+                  : (view === 'stats' || view === 'played') ? 'stats'
                   : view === 'survivor' ? 'survivor'
                   : view === 'playerStats' ? 'leaderboard'
                   : view === 'group' ? 'leaderboard'
@@ -7935,6 +7047,10 @@ export default function App({ initialView = 'game' }) {
       setPracticeMode(false);
       setPlayingDate(null);
       setView('game');
+    } else if (tab === 'timed') {
+      window.history.replaceState(null, '', '/timed');
+      setTimedVisit((n) => n + 1);
+      setView('timed');
     } else if (tab === 'archives') {
       setArchiveDate(null);
       setView('archives');
@@ -7948,6 +7064,11 @@ export default function App({ initialView = 'game' }) {
       setView('survivor');
     }
   };
+
+  // The 60 Seconds tab has its own address, so a reload comes back to it.
+  useEffect(() => {
+    if (view !== 'timed' && /^\/timed\/?$/.test(window.location.pathname)) window.history.replaceState(null, '', '/');
+  }, [view]);
 
   const openAccount = () => {
     ensureClaimed();
@@ -8022,7 +7143,6 @@ export default function App({ initialView = 'game' }) {
         <PreviewModeBanner />
         <NameEntry onSubmit={handleNameSubmit}
                    onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
-                   onGoogle={USE_SUPABASE ? handleGoogle : undefined}
                    joining={pendingJoinRef.current ? joinPreview : null} />
       </>
     );
@@ -8036,7 +7156,6 @@ export default function App({ initialView = 'game' }) {
         <NameEntry initialMode="signin"
                    onSubmit={handleNameSubmit}
                    onCreate={USE_SUPABASE ? handleCreateAccount : undefined}
-                   onGoogle={USE_SUPABASE ? handleGoogle : undefined}
                    onCancel={() => { setView(switchFrom); setSwitchFrom('account'); }} />
       </>
     );
@@ -8067,7 +7186,7 @@ export default function App({ initialView = 'game' }) {
       <PreviewModeBanner />
       <Header dateKey={headerDate} name={name}
               onRename={() => { Storage.noteEventDetail('ui_click', 'header_account'); openAccount(); }}
-              onCreateAccount={hasAccount === false && hasGoogle === false ? () => {
+              onCreateAccount={hasAccount === false ? () => {
                 Storage.noteEventDetail('ui_click', 'header_create_account');
                 if (view === 'game' && !currentResult) setUserPaused(true);
                 ensureClaimed();
@@ -8093,6 +7212,8 @@ export default function App({ initialView = 'game' }) {
           onOpenScoring={openScoring}
         />
       )}
+
+      {view === 'timed' && name && <TimedContent key={`${name}|${timedVisit}`} name={name} />}
 
       {view === 'survivor' && (
         <SurvivorContent name={name} onPlayerClick={openPlayerStats} />
@@ -8138,7 +7259,6 @@ export default function App({ initialView = 'game' }) {
           puzzles={Object.keys(myResults || {}).length}
           groupsCount={groups.length}
           onClose={() => setAccountSheet(false)}
-          onLinkGoogle={linkGoogle}
           onDone={async (finalName, renamed) => {
             if (renamed) {
               await Storage.setName(finalName);
@@ -8170,13 +7290,6 @@ export default function App({ initialView = 'game' }) {
         <AccountContent
           name={name}
           hasAccount={hasAccount}
-          hasGoogle={hasGoogle}
-          onLinkGoogle={linkGoogle}
-          onUnlinkGoogle={async () => {
-            const r = await Storage.googleUnlink(name);
-            if (r === 'ok') setHasGoogle(false);
-            return r;
-          }}
           puzzles={Object.keys(myResults || {}).length}
           since={Object.keys(myResults || {}).sort()[0] || null}
           groups={groups}
@@ -8205,17 +7318,6 @@ export default function App({ initialView = 'game' }) {
           view={statsView}
           onViewChange={setStatsView}
           onOpenArchive={() => { setView('played'); window.scrollTo(0, 0); }}
-          onOpenSets={() => { Storage.noteEventDetail('tab_view', 'sets'); setView('sets'); window.scrollTo(0, 0); }}
-        />
-      )}
-
-      {view === 'sets' && (
-        <SetDatabase
-          name={name}
-          myResults={myResults}
-          todayKey={todayKey}
-          onBack={() => { setView('stats'); window.scrollTo(0, 0); }}
-          onOpenDate={(d) => { setArchiveDate(d); setView('archives'); window.scrollTo(0, 0); }}
         />
       )}
 
@@ -8265,7 +7367,7 @@ export default function App({ initialView = 'game' }) {
           scope={scope}
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => { handleTabChange('leaderboard'); setBoardDay(activeDate); window.scrollTo(0, 0); }}
-          onCreateAccount={hasAccount === false && hasGoogle === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
+          onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
         />
       )}
 
@@ -8290,7 +7392,6 @@ export default function App({ initialView = 'game' }) {
           needsStart={needsStart}
           onStart={startPuzzle}
           onHowTo={openHowTo}
-          explainMisses={Object.keys(myResults).length < NEW_PLAYER_GAMES}
         />
       )}
 
@@ -8322,5 +7423,5 @@ export default function App({ initialView = 'game' }) {
   );
 }
 
-// Shared with the live table (table.jsx).
-export { GameCard, MiniCard, SharedSvgDefs, cleanName, makeAutoName, missReason, nameIsBlocked };
+// Shared with the 60 Seconds tab (timed.jsx).
+export { GameCard, MiniCard };

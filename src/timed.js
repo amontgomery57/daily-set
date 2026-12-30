@@ -1,8 +1,19 @@
-import { setsOn } from './tablegame.js'
-
 // Rules of the timed game: 20 cards, 60 seconds, no set number of SETs.
 export const SECONDS = 60;
 export const SIZE = 20;
+
+// Cards are 0-80, one base-3 digit per feature. The card completing a SET:
+export const third = (a, b) => [1, 3, 9, 27].reduce((t, p) =>
+  t + p * ((6 - Math.floor(a / p) % 3 - Math.floor(b / p) % 3) % 3), 0);
+export function setsOn(board) {
+  const on = new Set(board), out = [];
+  for (const a of board) for (const b of board) {
+    if (b <= a) continue;
+    const c = third(a, b);
+    if (c > b && on.has(c)) out.push([a, b, c]);
+  }
+  return out;
+}
 
 // ----- The daily board -----
 // Everyone gets the same board on the same date, worked out from the date
@@ -38,23 +49,3 @@ export const today = () => new Date().toISOString().slice(0, 10);
 export const addDays = (date, n) => new Date(Date.parse(date) + n * 86400000).toISOString().slice(0, 10);
 export const isDay = (s) => /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s))
   && addDays(s, 0) === s && s >= FIRST_DAY && s <= today();
-
-// ----- Random boards -----
-export function randomBoard() {
-  for (;;) {
-    const board = shuffled(Math.random).slice(0, SIZE);
-    if (setsOn(board).length) return board;
-  }
-}
-// Swap a found SET for three random cards that aren't on the board.
-export function refill(board, found) {
-  for (;;) {
-    const next = [...board], used = new Set(board);
-    for (const c of found) {
-      let n; do n = Math.floor(Math.random() * 81); while (used.has(n));
-      used.add(n);
-      next[board.indexOf(c)] = n;
-    }
-    if (setsOn(next).length) return next;
-  }
-}
