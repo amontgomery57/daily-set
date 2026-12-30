@@ -175,7 +175,7 @@ export function TestBar({ page }) {
       </summary>
       <div className="px-3 pb-3 max-w-6xl mx-auto space-y-2">
         <ul className="list-disc pl-5 space-y-1">
-          <li>Timed: 1, 3 or 5 minutes to find as many SETs as you can on random boards.</li>
+          <li>Timed: 60 seconds to find as many SETs as you can on random boards.</li>
           <li>Google sign-in{CLIENT_ID ? '' : ' (pretend accounts for now)'}: tap your name at the top right and link Google. Then press &ldquo;Start over&rdquo; below to act like a new device, and sign in with Google to get your player back.</li>
           <li>Set database: every possible SET, how often it has come up and whether you&rsquo;ve found it. It&rsquo;s at the top of Stats.</li>
           <li>Archive: each day shows its difficulty in stars, and you can filter by Easy, Medium or Hard.</li>

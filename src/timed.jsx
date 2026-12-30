@@ -3,7 +3,7 @@ import { GameCard, MiniCard, missReason } from './App.jsx'
 import { setsOn, third } from './tablegame.js'
 import { store } from './tableroom.js'
 import { DECK, Frame, ShareButton, mono, plain, primary, serif } from './table.jsx'
-import { MINUTES, NEW_BOARD_COST, SIZES, randomBoard, readSettings, refill, settingsCode } from './timed.js'
+import { NEW_BOARD_COST, SECONDS, SIZES, randomBoard, readSettings, refill, settingsCode } from './timed.js'
 
 // ===== Timed: as many SETs as you can before the clock runs out =====
 const LAST = 'daily-set:timed-last';   // settings used last
@@ -11,7 +11,6 @@ const BEST = 'daily-set:timed-best';   // best score for each group of settings
 const bests = () => { try { return JSON.parse(store.get(BEST)) || {}; } catch { return {}; } };
 const clock = (ms) => { const s = Math.ceil(Math.max(0, ms) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const sets = (n) => `${n} ${n === 1 ? 'SET' : 'SETs'}`;
-const mins = (n) => `${n} ${n === 1 ? 'minute' : 'minutes'}`;
 
 function Choice({ label, options, value, onChange }) {
   return (
@@ -35,7 +34,6 @@ export function TimedSettings({ initial, onStart }) {
   const best = bests()[settingsCode(s)];
   return (
     <div>
-      <Choice label="Minutes" options={MINUTES.map((m) => [m, m])} value={s.min} onChange={pick('min')} />
       <Choice label="Cards" options={SIZES.map((n) => [n, n])} value={s.size} onChange={pick('size')} />
       <Choice label="Found cards" options={[['replace', 'Replaced'], ['stay', 'Stay']]} value={s.found} onChange={pick('found')} />
       <p className="text-[13px] text-stone-600 leading-snug mt-1 mb-3 min-h-[36px]">
@@ -50,7 +48,7 @@ export function TimedSettings({ initial, onStart }) {
 }
 
 function Game({ s, onAgain, onLeave }) {
-  const limit = s.min * 60000;
+  const limit = SECONDS * 1000;
   const [board, setBoard] = useState(() => randomBoard(s.size));
   const [here, setHere] = useState([]);      // SETs found on this board, when cards stay
   const [finds, setFinds] = useState([]);    // {t, cards}
@@ -119,7 +117,7 @@ function Game({ s, onAgain, onLeave }) {
   const last = finds[score - 1];
   const gaps = finds.map((f, i) => f.t - (i ? finds[i - 1].t : 0));
   const row = 'py-2 text-right font-bold tabular-nums';
-  const about = `${mins(s.min)}, ${s.size} cards`;
+  const about = `${SECONDS} seconds, ${s.size} cards`;
 
   return (
     <Frame title={`Timed: ${about}`} onLeave={onLeave}>
@@ -132,8 +130,7 @@ function Game({ s, onAgain, onLeave }) {
             </p>
             <table className="w-full text-[15px] text-left border-collapse my-4 border-b border-stone-300">
               <tbody>
-                {[['SETs per minute', (score / s.min).toFixed(1)],
-                  ['Quickest SET', score ? `${(Math.min(...gaps) / 1000).toFixed(1)}s` : 'None'],
+                {[['Quickest SET', score ? `${(Math.min(...gaps) / 1000).toFixed(1)}s` : 'None'],
                   ['Wrong picks', misses]].map(([k, v]) => (
                     <tr key={k} className="border-t border-stone-300"><td className="py-2">{k}</td><td className={row} style={mono}>{v}</td></tr>
                 ))}
@@ -142,7 +139,7 @@ function Game({ s, onAgain, onLeave }) {
             <div className="flex flex-wrap gap-2">
               <button type="button" className={primary} onClick={onAgain}>Play again</button>
               <ShareButton label="Challenge someone" title="Timed SET" url={`${window.location.origin}/timed#${settingsCode(s)}`}
-                text={`I found ${sets(score)} in ${mins(s.min)} (${s.size} cards). Beat that:`} />
+                text={`I found ${sets(score)} in ${SECONDS} seconds (${s.size} cards). Beat that:`} />
               <button type="button" className={plain} onClick={onLeave}>Change settings</button>
             </div>
             {left.length > 0 && (
@@ -215,7 +212,7 @@ export default function TimedPage() {
   return (
     <Frame title="Timed">
       <main className="w-full max-w-md mx-auto p-4 pt-6">
-        <h2 className="text-2xl font-bold" style={serif}>Find as many SETs as you can</h2>
+        <h2 className="text-2xl font-bold" style={serif}>How many SETs can you find in 60 seconds?</h2>
         <p className="text-[15px] text-stone-600 mt-1 mb-4 leading-snug">Every board is random, so there could be one SET showing or a dozen.</p>
         <TimedSettings initial={initial} onStart={(s) => { setPlay({ id: 1, s }); window.scrollTo(0, 0); }} />
       </main>

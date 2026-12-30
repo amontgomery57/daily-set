@@ -53,7 +53,7 @@ export default function Home() {
     <Frame title="Everything being tested">
       <main className="w-full max-w-md mx-auto px-4 pb-10">
         <Part title="Race a ghost" text="Same deck, same order, against a saved game. Fastest to clear it wins."><Ghosts /></Part>
-        <Part title="Timed" text="Find as many SETs as you can before time runs out. Boards are random, so nobody knows how many are showing.">
+        <Part title="Timed" text="60 seconds to find as many SETs as you can. Boards are random, so nobody knows how many are showing.">
           <TimedSettings onStart={(s) => go(`/timed#${settingsCode(s)}-go`)} />
         </Part>
         <Part title="Live table" text="Play a full deck with other people, or with computer players.">

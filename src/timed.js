@@ -2,7 +2,7 @@ import { setsOn } from './tablegame.js'
 
 // Rules of the timed game. Boards are drawn at random from all 81 cards with no
 // set number of SETs; the only promise is that there's always at least one.
-export const MINUTES = [1, 3, 5];
+export const SECONDS = 60;
 export const SIZES = [12, 16, 20];
 export const NEW_BOARD_COST = 5000;  // ms, for swapping a board you're stuck on
 
@@ -30,13 +30,12 @@ export function refill(board, found) {
   }
 }
 
-// Settings travel in the address: /timed#3-16-replace, plus -go to start at once.
-export const DEFAULTS = { min: 3, size: 16, found: 'replace' };
-export const settingsCode = (s) => `${s.min}-${s.size}-${s.found}`;
+// Settings travel in the address: /timed#16-replace, plus -go to start at once.
+export const DEFAULTS = { size: 16, found: 'replace' };
+export const settingsCode = (s) => `${s.size}-${s.found}`;
 export function readSettings(code) {
-  const [min, size, found] = String(code || '').split('-');
+  const [size, found] = String(code || '').replace(/^[135]-/, '').split('-');  // older links began with minutes
   return {
-    min: MINUTES.includes(+min) ? +min : DEFAULTS.min,
     size: SIZES.includes(+size) ? +size : DEFAULTS.size,
     found: found === 'stay' || found === 'replace' ? found : DEFAULTS.found,
   };
