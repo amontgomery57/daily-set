@@ -176,8 +176,7 @@ function Game({ s, onAgain, onLeave }) {
             ) : (
               <div className="grid grid-cols-4 gap-2 sm:gap-3">
                 {board.map((c, i) => (
-                  <GameCard key={i} card={DECK[c]} selected={picked.includes(c)} flashing={wrong?.cards.includes(c) ? 'bad' : null}
-                    marked={here.some((k) => k.split(',').includes(String(c)))} onClick={() => tap(c)} />
+                  <GameCard key={i} card={DECK[c]} selected={picked.includes(c)} flashing={wrong?.cards.includes(c) ? 'bad' : null} onClick={() => tap(c)} />
                 ))}
               </div>
             )}
