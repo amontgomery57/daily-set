@@ -4,11 +4,12 @@ import { DECK, Review, missReason, mono, primary, serif } from './timed.jsx'
 import { setsOn, third } from './timed.js'
 
 // ===== Countdown =====
-// Twelve cards and 10 seconds. Every SET adds 10 seconds and its cards are
-// replaced. The game ends when the clock runs out. Cards are drawn at random
+// Twelve cards and 10 seconds. Every SET adds time and its cards are replaced:
+// 10 seconds for each of the first five, then a second less each time, down to 1. The game ends when the clock runs out. Cards are drawn at random
 // with no deck to run out, and there's always at least one SET showing.
-const START = 10000, BONUS = 10000, CARDS = 12;
-const LOG = 'daily-set:countdown';   // finished games in this browser: [{n, ms, at}]
+const START = 10000, CARDS = 12;
+const bonus = (n) => Math.max(1, Math.min(10, 15 - n));   // seconds for the nth SET
+const LOG = 'daily-set:countdown2';   // finished games in this browser: [{n, ms, at}]
 const log = () => { try { return JSON.parse(localStorage.getItem(LOG)) || []; } catch { return []; } };
 const secs = (ms) => (ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`);
 
@@ -57,7 +58,7 @@ function Game({ onOver }) {
     const next = picked.includes(c) ? picked.filter((x) => x !== c) : [...picked, c];
     if (next.length < 3) { setPicked(next); return; }
     if (third(next[0], next[1]) !== next[2]) { setPicked(next); setWrong(missReason(next)); return; }
-    clock.current.end += BONUS;
+    clock.current.end += bonus(finds.length + 1) * 1000;
     setLeft(clock.current.end - now);
     setPicked([]);
     setFinds([...finds, now - clock.current.start]);
@@ -68,11 +69,14 @@ function Game({ onOver }) {
   return (
     <main className="w-full max-w-2xl mx-auto px-3 pt-3 pb-6 flex-1">
       <div className="flex items-start justify-between mb-2 min-h-[56px]">
+        <div>
         <div className="flex items-baseline gap-2">
           <span className={`text-4xl font-bold leading-none tabular-nums ${low ? 'text-red-700' : 'text-stone-800'}`} style={mono} role="timer">
             {left < 10000 ? (Math.floor(left / 100) / 10).toFixed(1) : Math.floor(left / 1000)}
           </span>
-          {finds.length > 0 && <Bonus key={finds.length} />}
+          {finds.length > 0 && <Bonus key={finds.length} n={bonus(finds.length)} />}
+        </div>
+        <div className="text-[13px] text-stone-600 pt-1">Next SET +{bonus(finds.length + 1)}</div>
         </div>
         <div className="text-right">
           <div className="text-3xl font-bold leading-none tabular-nums text-stone-800" style={mono} data-testid="score">{finds.length}</div>
@@ -88,11 +92,11 @@ function Game({ onOver }) {
     </main>
   );
 }
-// "+10" beside the clock for a second after a find.
-function Bonus() {
+// The time just won, beside the clock for a second after a find.
+function Bonus({ n }) {
   const [on, setOn] = useState(true);
   useEffect(() => { const id = setTimeout(() => setOn(false), 1000); return () => clearTimeout(id); }, []);
-  return on && <span className="text-lg font-bold text-stone-600" style={mono}>+10</span>;
+  return on && <span className="text-lg font-bold text-stone-600" style={mono}>+{n}</span>;
 }
 
 export default function Countdown() {
@@ -112,7 +116,7 @@ export default function Countdown() {
       <main className="w-full max-w-md mx-auto px-4 pt-5 flex-1">
         <h2 className="text-2xl font-bold text-stone-800" style={serif}>How long can you last?</h2>
         <p className="text-[15px] text-stone-600 mt-1 mb-5 leading-snug">
-          You start with 12 cards and 10 seconds. Every SET adds 10 seconds and brings in three new cards. The game ends when the clock hits zero.
+          You start with 12 cards and 10 seconds. Every SET adds time and brings in three new cards. The first five add 10 seconds each, then it drops by a second each time, down to 1.
         </p>
         <button type="button" className={`${primary} w-full`} onClick={play}>Go</button>
         {best > 0 && <p className="text-[14px] text-stone-600 mt-3">Your best: {best} {best === 1 ? 'SET' : 'SETs'}</p>}
