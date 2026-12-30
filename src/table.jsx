@@ -188,14 +188,14 @@ function Door({ initialCode, onEnter }) {
   );
 }
 
-function ShareButton({ label, url, title, text, main }) {
+function ShareButton({ label, url, title, text, main, copyText }) {
   const [msg, setMsg] = useState('');
   const share = async () => {
     if (navigator.share && /Mobi|Android/i.test(navigator.userAgent)) {
       try { await navigator.share({ title, text, url }); return; }
       catch (e) { if (e?.name === 'AbortError') return; }
     }
-    try { await navigator.clipboard.writeText(url); setMsg('Link copied'); } catch { setMsg(url); }
+    try { await navigator.clipboard.writeText(copyText ? `${text}\n${url}` : url); setMsg(copyText ? 'Copied' : 'Link copied'); } catch { setMsg(url); }
   };
   return (
     <>

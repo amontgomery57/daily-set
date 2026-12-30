@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { store } from './tableroom.js'
 import { computerRun, decodeRun, encodeRun, runTime } from './race.js'
 import { Frame, plain, primary, mono, serif } from './table.jsx'
-import { TimedSettings } from './timed.jsx'
-import { settingsCode } from './timed.js'
+import { RandomBoards, TodayBoard } from './timed.jsx'
 import { UsedMarkToggle } from './usedmark.jsx'
 import { CLIENT_ID } from './google.jsx'
 
@@ -53,8 +52,11 @@ export default function Home() {
     <Frame title="Everything being tested">
       <main className="w-full max-w-md mx-auto px-4 pb-10">
         <Part title="Race a ghost" text="Same deck, same order, against a saved game. Fastest to clear it wins."><Ghosts /></Part>
-        <Part title="Timed" text="60 seconds to find as many SETs as you can. Boards are random, so nobody knows how many are showing.">
-          <TimedSettings onStart={(s) => go(`/timed#${settingsCode(s)}-go`)} />
+        <Part title="60 seconds" text="A new board every day: 20 cards, and as many SETs as you can find in a minute.">
+          <TodayBoard onOpen={(d) => go(`/timed#${d}`)} />
+          <button type="button" className={`${plain} w-full mt-2 mb-3`} onClick={() => go('/timed')}>Archive</button>
+          <h3 className="text-[15px] font-semibold mb-2">Random boards</h3>
+          <RandomBoards onStart={(k) => go(`/timed#${k}-go`)} />
         </Part>
         <Part title="Live table" text="Play a full deck with other people, or with computer players.">
           <button type="button" className={`${primary} w-full`} onClick={() => go('/table')}>See open tables</button>
