@@ -1452,12 +1452,12 @@ function HangingYear() {
   );
 }
 
-function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
+function Header({ dateKey, name, onAccount }) {
   return (
     <header className="bg-red-700 text-white shadow-md">
       <div className="max-w-6xl mx-auto relative px-4 py-2.5" style={{ minHeight: 58 }}>
         <div className="text-center">
-          <h1 className="text-base sm:text-lg font-semibold tracking-wide leading-tight"
+          <h1 className="text-base sm:text-lg font-semibold sm:tracking-wide leading-tight"
               style={{ fontFamily: '"Georgia", serif' }}>
             The Daily <span className="italic">{HOLIDAY
               ? <><span className="relative inline-block">S<PartyHat /></span>ET</>
@@ -1469,38 +1469,16 @@ function Header({ dateKey, name, onRename, onGroups, onCreateAccount }) {
             </p>
           )}
         </div>
-        {name && onGroups && (
-          <button onClick={onGroups}
-            className="absolute left-3 top-1/2 -translate-y-1/2 h-8 px-2.5 rounded-full
-                       border border-white/50 bg-white/10 hover:bg-white/20 text-white
-                       flex items-center gap-1.5 text-[11.5px] font-semibold transition-colors"
-            title="Join or start a group" aria-label="Groups">
-            <GroupIcon size={15} />
-            <span className="max-[359px]:hidden">Groups</span>
+        {/* The title is centered, so the name gets what is left beside it
+            (99px is half the title, a gap and the edge margin) and shortens past that. */}
+        {name && onAccount && (
+          <button onClick={onAccount} title="My account" aria-label={`My account (${cleanName(name)})`}
+            className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 h-11 flex items-center
+                       max-w-[calc(50%_-_99px)] sm:max-w-[200px] text-[11px] sm:text-[13px] text-white">
+            <span className="truncate leading-normal underline decoration-white/50 underline-offset-[3px] hover:decoration-white">
+              {cleanName(name)}
+            </span>
           </button>
-        )}
-        {name && onRename && (
-          <div className="absolute top-1.5 right-3 flex flex-col items-end leading-tight text-right">
-            <button onClick={onRename} className="flex flex-col items-end group" title="My account">
-              <span className="text-[9px] uppercase tracking-wider text-red-200 font-semibold">
-                playing as
-              </span>
-              <span className="text-[12px] font-semibold text-white max-w-[82px] sm:max-w-[150px] truncate
-                               group-hover:underline underline-offset-2">
-                {cleanName(name)} ›
-              </span>
-              {!onCreateAccount && (
-                <span className="text-[9px] text-red-200 group-hover:text-white">My account</span>
-              )}
-            </button>
-            {onCreateAccount && (
-              <button onClick={onCreateAccount}
-                className="mt-0.5 h-[18px] px-2 rounded-full bg-white text-red-800 text-[10px] font-semibold
-                           leading-none hover:bg-red-50 whitespace-nowrap">
-                Create account
-              </button>
-            )}
-          </div>
         )}
       </div>
     </header>
@@ -6990,19 +6968,6 @@ export default function App() {
     setView('playerStats');
   };
 
-  // Header "Groups" button. No groups yet: open the join/create sheet (pausing
-  // a puzzle in progress so the sheet doesn't cost them time). In a group:
-  // the Leaderboard, already scoped to it, where "+ Join or create" lives too.
-  const openGroups = () => {
-    if (groups.length === 0) {
-      if (view === 'game' && !currentResult) setUserPaused(true);
-      setSheet({ mode: 'join', code: null });
-    } else {
-      setViewingPlayer(null);
-      setView('leaderboard');
-    }
-  };
-
   // Open the scoring page from anywhere; remember origin so Back returns there.
   const openScoring = () => {
     setScoringFrom(view);
@@ -7170,14 +7135,7 @@ export default function App() {
       <SharedSvgDefs />
       <PreviewModeBanner />
       <Header dateKey={headerDate} name={name}
-              onRename={() => { Storage.noteEventDetail('ui_click', 'header_account'); openAccount(); }}
-              onCreateAccount={hasAccount === false ? () => {
-                Storage.noteEventDetail('ui_click', 'header_create_account');
-                if (view === 'game' && !currentResult) setUserPaused(true);
-                ensureClaimed();
-                setAccountSheet(true);
-              } : undefined}
-              onGroups={USE_SUPABASE ? () => { Storage.noteEventDetail('ui_click', 'header_groups'); openGroups(); } : undefined} />
+              onAccount={() => { Storage.noteEventDetail('ui_click', 'header_account'); openAccount(); }} />
       <TabBar activeTab={activeTab} onChange={handleTabChange} />
 
       {view === 'archives' && (
