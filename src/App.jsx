@@ -359,7 +359,8 @@ function formatCountdown(ms) {
 function formatMmSs(s) {
   // Times are stored as seconds with hundredths precision (e.g. 123.45 → "2:03.45").
   // Integer values from older saved data still format cleanly (e.g. 123 → "2:03.00").
-  const safe = typeof s === 'number' && isFinite(s) ? s : 0;
+  // Round first, so 119.996 reads 2:00.00, not 1:60.00.
+  const safe = Math.round((typeof s === 'number' && isFinite(s) ? s : 0) * 100) / 100;
   const m = Math.floor(safe / 60);
   const remaining = safe - m * 60;
   return `${m}:${remaining.toFixed(2).padStart(5, '0')}`;
@@ -369,7 +370,7 @@ function formatMmSs(s) {
 // numeric columns have to fit a 400px phone. One decimal instead of two:
 // 123.45 -> "2:03.4". Averages don't need hundredths to be comparable.
 function formatMmSs1(s) {
-  const safe = typeof s === 'number' && isFinite(s) ? s : 0;
+  const safe = Math.round((typeof s === 'number' && isFinite(s) ? s : 0) * 10) / 10;
   const m = Math.floor(safe / 60);
   const remaining = safe - m * 60;
   return `${m}:${remaining.toFixed(1).padStart(4, '0')}`;
@@ -576,6 +577,19 @@ const lsListResults = (name) => {
   } catch {}
   return out;
 };
+
+// A puzzle in progress (clock, SETs found, tap detail), so reloading the page
+// carries on where the player was instead of restarting the clock. Per name
+// and date like results; practice replays are not kept.
+const progressKey = (name, d) => `daily-set:progress:${encodeURIComponent(String(name || '').toLowerCase())}:${d}`;
+const lsGetProgress = (name, d) => {
+  try {
+    const v = JSON.parse(localStorage.getItem(progressKey(name, d)));
+    return v && v.ms > 0 && ['splits', 'misses', 'taps', 'stops'].every((k) => Array.isArray(v[k])) ? v : null;
+  } catch { return null; }
+};
+const lsSetProgress = (name, d, v) => { try { localStorage.setItem(progressKey(name, d), JSON.stringify(v)); } catch { /* ignore */ } };
+const lsClearProgress = (name, d) => { try { localStorage.removeItem(progressKey(name, d)); } catch { /* ignore */ } };
 
 async function sbFetch(path, opts = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
@@ -876,8 +890,8 @@ const Storage = {
   async loadMyResults(playerName) {
     if (USE_SUPABASE && playerName) {
       try {
-        const rows = await sbFetch(
-          `/results?name=eq.${encodeURIComponent(playerName)}&select=date,time_seconds,completed_at`
+        const rows = await sbFetchAll(
+          `/results?name=eq.${encodeURIComponent(playerName)}&select=date,time_seconds,completed_at&order=date`
         );
         const out = {};
         for (const row of rows || []) {
@@ -934,6 +948,7 @@ const Storage = {
       console.error('savePracticeResult:', e);
     }
   },
+  // -> 'ok' | 'unauthorized' | 'invalid_time' | 'unavailable'
   async saveResult(dateKey, name, time, splits, misses) {
     // A fresh solve changes the shared history query's answer — invalidate
     // so the player sees their own result immediately instead of waiting out
@@ -964,8 +979,10 @@ const Storage = {
           p_misses: payload.misses || null,
         });
         if (r !== 'ok') console.error('saveResult rejected:', r);
-      } catch (e) { console.error('saveResult:', e); }
-      return;
+        // Again, for anything fetched while the save was on its way.
+        for (const pre of ['lb:', 'pd:', 'stats:']) invalidateCachePrefix(pre);
+        return typeof r === 'string' ? r : 'unavailable';
+      } catch (e) { console.error('saveResult:', e); return 'unavailable'; }
     }
     if (hasStorage()) {
       const json = JSON.stringify(payload);
@@ -973,9 +990,10 @@ const Storage = {
         await window.storage.set(`mine:${dateKey}`, json, false);
         await window.storage.set(`result:${dateKey}:${name}`, json, true);
       } catch (e) { console.error(e); }
-      return;
+      return 'ok';
     }
     lsSetResult(name, dateKey, payload);
+    return 'ok';
   },
   // Save the puzzle cards for a given date. Idempotent — same date always
   // generates the same cards, so we silently skip duplicates. Called once
@@ -1012,8 +1030,8 @@ const Storage = {
   async syncLocalToCloud(playerName) {
     if (!USE_SUPABASE || !playerName) return { pushed: 0 };
     try {
-      const rows = await sbFetch(
-        `/results?name=eq.${encodeURIComponent(playerName)}&select=date`
+      const rows = await sbFetchAll(
+        `/results?name=eq.${encodeURIComponent(playerName)}&select=date&order=date`
       );
       const cloudDates = new Set((rows || []).map((r) => r.date));
       const local = lsListResults(playerName);
@@ -2276,12 +2294,18 @@ function ShareResultButton({ dateKey, time, name, isToday }) {
 }
 
 // ===== Completed content =====
+// Why a finished time isn't on the leaderboard (statuses from saveResult).
+const SAVE_ISSUES = {
+  unauthorized: "This time isn't on the leaderboard. This device is no longer signed in to your name.",
+  invalid_time: "Times under 15 seconds don't go on the leaderboard.",
+  unavailable: "Couldn't reach the leaderboard. Your time is saved on this device and will be sent next time you open the game.",
+};
 function CompletedContent({ result, leaderboard, name, isPlayingToday, practice, dateKey,
                             msUntilTomorrow, puzzle, myResults, onPlayToday, onPlayerClick,
                             nextUnplayedDate, onPlayDate, onPractice,
                             onRefresh, refreshing, onRename, onOpenScoring,
                             groups = [], scope = 'all', onScopeChange, onOpenLeaderboard,
-                            onCreateAccount }) {
+                            onCreateAccount, saveIssue, onSignIn, onFriends }) {
   const difficulty = useMemo(() => computePuzzleDifficulty(puzzle), [puzzle]);
   // Group scope narrows the same day's results to that group's members.
   const group = groups.find((g) => g.id === scope) || null;
@@ -2368,6 +2392,14 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
               <span className="text-red-700" aria-hidden="true">›</span>
             </button>
           )}
+          {!practice && SAVE_ISSUES[saveIssue] && (
+            <p role="status" className="mt-3 px-3 py-2 rounded-md bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900 leading-snug">
+              {SAVE_ISSUES[saveIssue]}
+              {saveIssue === 'unauthorized' && (
+                <>{' '}<button onClick={onSignIn} className="font-semibold underline underline-offset-2">Sign in</button></>
+              )}
+            </p>
+          )}
           {!practice && <ShareResultButton dateKey={dateKey} time={result.time} name={name} isToday={isPlayingToday} />}
           {nextSteps}
         </div>
@@ -2412,6 +2444,13 @@ function CompletedContent({ result, leaderboard, name, isPlayingToday, practice,
           <FinishBoard results={shown} currentName={name} onPlayerClick={onPlayerClick}
             onOpenLeaderboard={onOpenLeaderboard}
             fullLabel={group ? `Full ${group.name} board ›` : `All ${Object.keys(shown).length} players ›`} />
+          {onFriends && (
+            <button onClick={onFriends}
+              className="mt-1 w-full h-11 flex items-center justify-center gap-2 text-[13px] font-semibold text-red-700 hover:text-red-900">
+              <GroupIcon size={15} />
+              Play with a class or friends
+            </button>
+          )}
         </div>
         )}
 
@@ -6428,6 +6467,8 @@ export default function App() {
   const stopRef = useRef(null);   // the stop in progress {at, t, why}
   const playRef = useRef({});     // last committed puzzle state, for unfinished-puzzle records
   const reportedRef = useRef(''); // puzzle already recorded as unfinished
+  const lastTapAtRef = useRef(0); // when a card was last tapped (clock time)
+  const [saveIssue, setSaveIssue] = useState(null);  // {key, status} when a finished time didn't reach the server
   const missesRef = useRef([]);   // wrong selections {t, idx, type} for the active puzzle
 
   // Timer is running unless the user actively pressed Pause.
@@ -6594,6 +6635,7 @@ export default function App() {
       return;
     }
     reportUnfinished('switched');  // the puzzle being left, before its clock resets
+    saveProgress();
     lastActiveDateRef.current = stateKey;
 
     let cancelled = false;
@@ -6614,6 +6656,20 @@ export default function App() {
     stopRef.current = null;
     missesRef.current = [];
 
+    // Left partway (reload, closed tab, another puzzle)? Pick up from there,
+    // paused so the clock waits for the player.
+    const saved = practiceMode ? null : lsGetProgress(name, activeDate);
+    if (saved && saved.splits.length < targetSets) {
+      accumulatedMsRef.current = saved.ms;
+      splitsRef.current = saved.splits;
+      missesRef.current = saved.misses;
+      tapsRef.current = saved.taps;
+      stopsRef.current = saved.stops;
+      setFoundSets(saved.splits.map((x) => ({ key: x.idx.join('-'), indices: x.idx })));
+      setTime(Math.round(saved.ms / 10) / 100);
+      setUserPaused(true);
+    }
+
     // Persist the puzzle cards (idempotent in Supabase; useful for any future
     // analysis even if no one finishes today's puzzle).
     Storage.savePuzzle(activeDate, puzzle.cards);
@@ -6626,6 +6682,7 @@ export default function App() {
       const r = await Storage.getMyResult(activeDate, name);
       if (cancelled) return;
       if (r) {
+        lsClearProgress(name, activeDate);
         setCurrentResult(r);
         const lb = await Storage.loadLeaderboard(activeDate);
         if (!cancelled) setLeaderboard(lb);
@@ -6692,10 +6749,25 @@ export default function App() {
       device: deviceInfo().device, build: BUILD_ID,
     });
   }
+  function saveProgress() {
+    const pl = playRef.current;
+    if (!pl.date || !pl.name || pl.done || pl.practice) return;
+    const ms = accumulatedMsRef.current + (startTimeRef.current !== null ? Date.now() - startTimeRef.current : 0);
+    if (ms <= 0) return;
+    lsSetProgress(pl.name, pl.date, { ms, splits: splitsRef.current, misses: missesRef.current,
+                                      taps: tapsRef.current, stops: stopsRef.current });
+  }
   useEffect(() => {
-    const onHide = () => reportUnfinished('left');
+    const onHide = () => { reportUnfinished('left'); saveProgress(); };
+    const onVis = () => { if (document.hidden) saveProgress(); };
     window.addEventListener('pagehide', onHide);
-    return () => window.removeEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVis);
+    const id = setInterval(() => { if (startTimeRef.current !== null) saveProgress(); }, 1000);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVis);
+      clearInterval(id);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -6782,7 +6854,15 @@ export default function App() {
   // === Day rollover ===
   useEffect(() => {
     const newToday = utcDateKey();
-    if (newToday !== todayKey) setTodayKey(newToday);
+    if (newToday === todayKey) return;
+    // Someone mid-puzzle, or reading their finish screen, stays on the puzzle
+    // they have (it becomes an archive puzzle, same board and clock) instead of
+    // being dropped into the new one. A tab left idle moves on to the new day.
+    const playing = !currentResult && elapsedSec() > 0 && Date.now() - lastTapAtRef.current < 10 * 60000;
+    const reading = !!currentResult && view === 'game' && isVisible;
+    if (!playingDate && (playing || reading)) setPlayingDate(todayKey);
+    setTodayKey(newToday);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now, todayKey]);
 
   // === Auto-refresh leaderboard on completed view ===
@@ -6853,15 +6933,23 @@ export default function App() {
             setCurrentResult(newResult);
             Storage.savePracticeResult(activeDate, name, finalTime, splits, misses);
           } else {
+            // Show the finish screen at once and keep the time on this device;
+            // the server save follows and may be slow. By the time it ends the
+            // player may be on another puzzle, so only touch this one's board.
+            const doneKey = lastActiveDateRef.current;
+            lsSetResult(name, activeDate, { time: finalTime, completedAt: newResult.completedAt, splits, misses });
+            lsClearProgress(name, activeDate);
+            setSaveIssue(null);
+            setCurrentResult(newResult);
+            setMyResults((prev) => ({ ...prev, [activeDate]: newResult }));
             (async () => {
               const claimed = await ensureClaimed();
               const meta = { v: 1, taps: tapsRef.current, stops: stopsRef.current, ...deviceInfo() };
-              await Storage.saveResult(activeDate, claimed || name, finalTime, splits, misses);
+              const status = await Storage.saveResult(activeDate, claimed || name, finalTime, splits, misses);
+              if (status !== 'ok') { setSaveIssue({ key: `${claimed || name}|${activeDate}`, status }); return; }
               Storage.saveResultMeta(activeDate, claimed || name, meta);
-              setCurrentResult(newResult);
-              setMyResults((prev) => ({ ...prev, [activeDate]: newResult }));
               const lb = await Storage.loadLeaderboard(activeDate);
-              setLeaderboard(lb);
+              if (lastActiveDateRef.current === doneKey) setLeaderboard(lb);
             })();
           }
         }
@@ -6877,6 +6965,7 @@ export default function App() {
   // === Handlers ===
   const toggle = (idx) => {
     if (!running) return;
+    lastTapAtRef.current = Date.now();
     tapsRef.current.push([elapsedSec(), idx, flash ? 2 : selected.includes(idx) ? 0 : 1]);
     if (flash) {
       if (flashTimer.current) clearTimeout(flashTimer.current);
@@ -6952,6 +7041,8 @@ export default function App() {
         if (j?.status === 'ok' && j.group) chooseScope(j.group.id);
       } catch { /* they can join from the Leaderboard later */ }
     }
+    // Signed back in to the same name: send times this device couldn't.
+    if (n === name && res !== 'unavailable') { setSaveIssue(null); Storage.syncLocalToCloud(n); }
     setNameState(n);
     setView('game');
   };
@@ -7308,6 +7399,13 @@ export default function App() {
           scope={scope}
           onScopeChange={chooseScope}
           onOpenLeaderboard={() => { handleTabChange('leaderboard'); setBoardDay(activeDate); window.scrollTo(0, 0); }}
+          saveIssue={saveIssue?.key === `${name}|${activeDate}` ? saveIssue.status : null}
+          onSignIn={() => { setSwitchFrom('game'); setView('switch'); }}
+          onFriends={USE_SUPABASE && groupsLoaded && groups.length === 0 ? () => {
+            Storage.noteEventDetail('ui_click', 'finish_groups');
+            ensureClaimed();
+            setSheet({ mode: 'join', code: null });
+          } : undefined}
           onCreateAccount={hasAccount === false ? () => { Storage.noteEventDetail('ui_click', 'finish_create_account'); ensureClaimed(); setAccountSheet(true); } : undefined}
         />
       )}
